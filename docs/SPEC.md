@@ -129,6 +129,13 @@ hermes-data/
 
 - Playlists: whole playlist as one expandable queue group.
 - Subtitles: out of scope.
+- (T35) **From / To** (h:mm:ss, mm:ss or seconds; empty = beginning / end): downloads only that clip of a single video
+  (not playlists), video or audio; the range goes in the file name. "Precise cut" (default) encodes on the GPU while
+  downloading: exact seconds, MP4 H.264 + AAC. Off = original quality, but it can start a few seconds early. Audio and
+  "Convert to MP4 for Premiere" clips are always exact. Clips carry no lyrics. The fields empty after adding to the queue.
+- (T35) **Several links**: paste any number of links (one per line, or messy text) and add them all with the same options.
+  Hermes reads 4 at a time in the background; each video enters the queue as soon as it is read. Links that can't be read
+  stay in the list with the reason. Pasting several links in the one-link field switches by itself. No From / To here.
 
 ## 6. Gallery Downloader (gallery-dl)
 

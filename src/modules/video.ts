@@ -6,9 +6,14 @@ import { banner, clearers, h, memory } from "../core";
 import { icon } from "../icons";
 import { addJobs, mountQueue, NewJob, Step } from "../queue";
 import { eagleControls, folderField, liveStatus } from "./common";
+import { startTask } from "../activity";
+import { parseLinks } from "./links";
+import { parseTime, sectionArg, sectionTag } from "./twitch-core";
 
 type Format = "best" | "2160" | "1440" | "1080" | "mp3";
-type Prefs = { format: Format; folder: string; eagle: boolean; url: string; premiere: boolean; wholeList: boolean; cover: boolean; lyrics: boolean; wav: boolean };
+type Prefs = { format: Format; folder: string; eagle: boolean; url: string; premiere: boolean; wholeList: boolean; cover: boolean; lyrics: boolean; wav: boolean; from: string; to: string; precise: boolean; multi: boolean; links: string };
+/** Seconds; a missing end = the beginning / end of the video. */
+type Clip = { a?: number; b?: number };
 
 type Fmt = { format_id?: string; ext?: string; vcodec?: string; acodec?: string; height?: number; fps?: number; tbr?: number; abr?: number; filesize?: number; filesize_approx?: number };
 /** The subset of `yt-dlp -J` output we use. */
@@ -83,11 +88,25 @@ const premiereReady = (p: { v: Fmt; a?: Fmt; ext: string } | null) => !!p && p.e
 
 // ---------- job building ----------
 
-function download(url: string, p: Prefs, cookies: string[], toMkv: boolean, subLangs = ""): Step {
+const NVENC = ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"];
+/** Clips cut to the exact second are encoded while downloading, straight to a Premiere-ready MP4. Premiere clips always
+ *  are: a stream copy starts at the keyframe before From, with the audio ahead of the first picture. */
+const encodesClip = (p: Prefs) => p.format !== "mp3" && (p.precise || p.premiere);
+
+function clipArgs(p: Prefs, c: Clip): string[] {
+  const encode = encodesClip(p);
+  return ["--download-sections", sectionArg(c.a, c.b),
+    ...(encode || p.format === "mp3" ? ["--force-keyframes-at-cuts"] : []), // audio: exact and instant
+    ...(encode ? ["--merge-output-format", "mp4"] : []),
+    // FFmpeg does the download here and yt-dlp reports nothing until the end: read FFmpeg's own progress
+    "--downloader-args", `ffmpeg_o:${[...(encode ? NVENC : []), "-progress", "pipe:1"].join(" ")}`];
+}
+
+function download(url: string, p: Prefs, cookies: string[], toMkv: boolean, subLangs = "", clip?: Clip, length = 0): Step {
   const args = [
     "--newline", "--progress", "--no-colors", "--encoding", "utf-8", "--no-playlist",
     "--progress-template", PROGRESS, "--print", "after_move:[file] %(filepath)s",
-    "-o", `${p.folder}\\%(title).150B [%(id)s].%(ext)s`, ...cookies,
+    "-o", `${p.folder}\\%(title).150B [%(id)s]${clip ? sectionTag(clip.a, clip.b) : ""}.%(ext)s`, ...cookies, ...(clip ? clipArgs(p, clip) : []),
   ];
   const h = FORMATS.find((f) => f.id === p.format)?.height;
   const fmt = p.format !== "mp3"
@@ -97,7 +116,7 @@ function download(url: string, p: Prefs, cookies: string[], toMkv: boolean, subL
       : ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "320K", "--embed-metadata",
         ...(p.cover ? ["--embed-thumbnail", "--ppa", "ThumbnailsConvertor:-vf crop=ih:ih"] : []), // square, like an album cover
         ...(subLangs ? ["--write-subs", "--sub-langs", subLangs, "--convert-subs", "srt"] : [])];
-  return { type: "run", label: "Downloading", bin: "yt-dlp.exe", parser: "ytDlp", args: [...args, ...fmt, url] };
+  return { type: "run", label: "Downloading", bin: "yt-dlp.exe", parser: "ytDlp", args: [...args, ...fmt, url], ...(clip ? { duration: length } : {}) };
 }
 
 /** H.264 + AAC sources only need a remux; everything else is encoded on the GPU for Premiere. */
@@ -107,8 +126,7 @@ function convert(duration: number): Step {
     type: "run", label: "Converting for Premiere (NVENC)", bin: "ffmpeg.exe", parser: "ffmpeg", duration, replace: true,
     outputs: ["{last_noext}.mp4"],
     args: ["-y", "-i", "{last}", "-map", "0:v:0", "-map", "0:a:0?",
-      "-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "320k",
-      "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", "{last_noext}.mp4"],
+      ...NVENC, "-progress", "pipe:1", "-nostats", "{last_noext}.mp4"],
   };
 }
 
@@ -123,27 +141,92 @@ function lyricsLangs(v: Info, p: Prefs): string {
 
 const pillOf = (p: Prefs) => (p.format !== "mp3" ? `${LABEL[p.format]}${p.premiere ? " · MP4" : ""}` : p.wav ? "WAV · Montaggio" : "MP3");
 
-function videoJob(v: Info, channel: string, p: Prefs, cookies: string[]): NewJob {
+function videoJob(v: Info, channel: string, p: Prefs, cookies: string[], clip?: Clip): NewJob {
   const url = v.webpage_url ?? v.url ?? `https://www.youtube.com/watch?v=${v.id}`;
   const fh = FORMATS.find((f) => f.id === p.format)?.height;
   // flat playlist entries have no formats: convert unless we know it's already Premiere-ready
-  const needsConvert = p.format !== "mp3" && p.premiere && !premiereReady(v.formats || v.requested_formats ? predict(v, fh) : null);
-  const subLangs = lyricsLangs(v, p);
-  const steps: Step[] = [download(url, p, cookies, needsConvert, subLangs)];
+  const needsConvert = !clip && p.format !== "mp3" && p.premiere && !premiereReady(v.formats || v.requested_formats ? predict(v, fh) : null);
+  const subLangs = clip ? "" : lyricsLangs(v, p); // the whole song's lyrics don't belong in a clip
+  const length = clip ? Math.max(0, Math.min(clip.b ?? Infinity, v.duration || (clip.b ?? 0)) - (clip.a ?? 0)) : 0; // 0 = unknown
+  const steps: Step[] = [download(url, p, cookies, needsConvert, subLangs, clip, length)];
   if (needsConvert) steps.push(convert(v.duration ?? 0));
   if (subLangs) steps.push({ type: "lyrics", prefer: v.language ? [v.language] : [] });
   if (p.eagle) steps.push({ type: "eagle" });
-  return { module: "video", pill: pillOf(p), title: v.title, steps, eagle: { website: url, tags: [channel, url].filter(Boolean) } };
+  const pill = pillOf(clip && encodesClip(p) ? { ...p, premiere: true } : p);
+  return { module: "video", pill, title: v.title + (clip ? sectionTag(clip.a, clip.b) : ""), steps, eagle: { website: url, tags: [channel, url].filter(Boolean) } };
+}
+
+function jobOf(i: Info, p: Prefs, cookies: string[], clip?: Clip): NewJob {
+  const channel = i.channel ?? i.uploader ?? "";
+  if (i._type !== "playlist") return videoJob(i, channel, p, cookies, clip);
+  // unavailable videos (deleted, region-locked) come back without a title: skip them
+  const entries = (i.entries ?? []).filter((e) => e.title);
+  return { module: "video", title: i.title, pill: pillOf(p).replace(" · MP4", ""), children: entries.map((e) => videoJob(e, e.channel ?? e.uploader ?? channel, p, cookies)) };
+}
+
+const readInfo = (url: string, scope: string[], cookies: string[], id?: string) =>
+  invoke<Info>("tool_json", { id, bin: "yt-dlp.exe", args: ["-J", "--no-warnings", "--encoding", "utf-8", "--flat-playlist", ...scope, ...cookies, url] });
+
+// ---------- several links ----------
+
+/** Module scope: keeps reading while another tool is open. A link leaves `links` once it is in the queue, so what is
+ *  left after an error or a restart is exactly what still has to be downloaded. */
+const batch = { running: false, done: 0, total: 0, failed: [] as { url: string; why: string }[], changed: () => {} };
+
+async function addAll(state: Prefs, save: () => void) {
+  const p = { ...state }; // options as they were when the button was pressed
+  const todo = parseLinks(state.links);
+  Object.assign(batch, { running: true, done: 0, total: todo.length, failed: [] });
+  const task = startTask("video-links", "Reading links", "video");
+  const show = () => { task.update(batch.done / batch.total, `${batch.done} / ${batch.total}`); batch.changed(); };
+  show();
+  try {
+    await binariesReady;
+    let cookies = await cookieArgs(SITE);
+    const next = async (): Promise<void> => {
+      const url = todo.shift();
+      if (!url) return;
+      // Clear empties the list: stop there
+      if (parseLinks(state.links).includes(url)) {
+        try {
+          let info: Info;
+          try { info = await readInfo(url, ["--no-playlist"], cookies); } catch (e) {
+            if (!isCookieError(String(e)) || !cookies.length) throw e;
+            markBroken(SITE);
+            cookies = [];
+            info = await readInfo(url, ["--no-playlist"], cookies);
+          }
+          const job = jobOf(info, p, cookies);
+          if (job.children && !job.children.length) throw "This playlist has no videos.";
+          if (parseLinks(state.links).includes(url)) {
+            await addJobs([job]);
+            state.links = parseLinks(state.links).filter((l) => l !== url).join("\n");
+            save();
+          }
+        } catch (e) {
+          batch.failed.push({ url, why: String(e).replace(/^ERROR: /, "") });
+        }
+      }
+      batch.done++;
+      show();
+      return next();
+    };
+    await Promise.all(Array.from({ length: 4 }, next)); // a few at a time: quick, without tripping YouTube's limits
+  } finally {
+    batch.running = false;
+    task.end();
+    batch.changed();
+  }
 }
 
 // ---------- module ----------
 
 export function renderVideo(view: HTMLElement) {
-  const { state: prefs, save } = memory<Prefs>("video", { format: "best", folder: "", eagle: true, url: "", premiere: false, wholeList: false, cover: true, lyrics: true, wav: false });
+  const { state: prefs, save } = memory<Prefs>("video", { format: "best", folder: "", eagle: true, url: "", premiere: false, wholeList: false, cover: true, lyrics: true, wav: false, from: "", to: "", precise: true, multi: false, links: "" });
   // pre-T13 format names
   if ((prefs.format as string) === "1080p") prefs.format = "1080";
   if ((prefs.format as string) === "mp4") Object.assign(prefs, { format: "best", premiere: true });
-  clearers.set("video", () => { prefs.url = ""; save(); });
+  clearers.set("video", () => { prefs.url = prefs.from = prefs.to = prefs.links = ""; batch.failed = []; save(); });
   let info: Info | null = null;
   let probing = 0; // id of the latest probe, so stale results are dropped
 
@@ -152,6 +235,13 @@ export function renderVideo(view: HTMLElement) {
       <div><h3>Video Downloader</h3><div class="sub">Video and audio from YouTube and 1,800+ sites</div></div>
       <div class="right"><span class="chip" id="v-ytdlp"><span class="dot"></span>yt-dlp</span>
         <button class="chip chip-btn" id="v-cookies">${icon("cookie")}<span></span></button></div>
+    </div>
+    <div class="seg" id="v-mode"><button type="button" data-multi="0">One link</button><button type="button" data-multi="1">Several links</button></div>
+    <div id="v-multi" hidden>
+      <textarea class="v-links" id="v-links" placeholder="Paste all the links here, one per line" spellcheck="false"></textarea>
+      <div class="sub" id="v-links-n"></div>
+      <div id="v-links-live"></div>
+      <div class="sub" id="v-links-bad" hidden></div>
     </div>
     <form class="url" id="v-form">
       <label class="field">${icon("link")}<input id="v-url" placeholder="Paste a video or playlist URL" autocomplete="off" spellcheck="false"></label>
@@ -165,7 +255,15 @@ export function renderVideo(view: HTMLElement) {
         <div class="dropdown"><button class="select" id="v-format" aria-haspopup="listbox"></button><div class="menu" role="listbox" hidden></div></div></div>
       <div id="v-dest"></div>
     </div>
+    <div id="v-clip">
+      <div class="opts">
+        <div class="opt"><span class="field-label">From</span><label class="field" id="v-from-box">${icon("clock")}<input id="v-from" placeholder="Start, e.g. 1:25 (empty = beginning)" autocomplete="off" spellcheck="false"></label></div>
+        <div class="opt"><span class="field-label">To</span><label class="field" id="v-to-box">${icon("clock")}<input id="v-to" placeholder="End, e.g. 2:40 (empty = end)" autocomplete="off" spellcheck="false"></label></div>
+      </div>
+      <div class="sub" id="v-range"></div>
+    </div>
     <div class="v-out">
+      <label class="check" id="v-precise-box" title="Encodes the clip on the GPU so it starts and ends exactly where you say. Off: original quality, but it can start a few seconds early."><input type="checkbox" id="v-precise"><span class="box">${icon("check")}</span>Precise cut<span class="s">MP4 H.264, GPU</span></label>
       <span class="sub" id="v-container"></span>
       <label class="check" id="v-premiere-box"><input type="checkbox" id="v-premiere"><span class="box">${icon("check")}</span>Convert to MP4 for Premiere<span class="s">H.264 + AAC, GPU</span></label>
       <div class="v-audio" id="v-audio">
@@ -193,6 +291,76 @@ export function renderVideo(view: HTMLElement) {
   const refreshCookieChip = async () => ($("#v-cookies span").textContent = await cookieLabel(SITE));
   refreshCookieChip();
   $("#v-cookies").onclick = async () => { if (await cookiesModal(SITE)) refreshCookieChip(); };
+
+  // ----- From / To -----
+  const from = $<HTMLInputElement>("#v-from"), to = $<HTMLInputElement>("#v-to"), precise = $<HTMLInputElement>("#v-precise");
+  from.value = prefs.from; to.value = prefs.to; precise.checked = prefs.precise;
+  /** undefined = the whole video, null = times that make no sense. Playlists are always whole. */
+  function readClip(): Clip | undefined | null {
+    if (prefs.multi || info?._type === "playlist") return undefined;
+    const a = parseTime(from.value), b = parseTime(to.value);
+    if (a === null || b === null) return null;
+    if (a == null && b == null) return undefined;
+    if ((b != null && b <= (a ?? 0)) || (info?.duration && (a ?? 0) >= info.duration)) return null;
+    return { a, b };
+  }
+  function renderClip() {
+    const c = readClip(), len = info?.duration ?? 0;
+    $("#v-clip").hidden = prefs.multi || info?._type === "playlist";
+    $("#v-from-box").classList.toggle("bad", parseTime(from.value) === null || (!!len && (parseTime(from.value) ?? 0) >= len));
+    $("#v-to-box").classList.toggle("bad", parseTime(to.value) === null);
+    const end = c?.b != null && len ? Math.min(c.b, len) : c?.b ?? (len || undefined);
+    $("#v-range").textContent = c === null
+      ? len && (parseTime(from.value) ?? 0) >= len ? `From is past the end of the video (${clock(len)}).` : "Times look like 1:25:00, 85:00 or 5100 (seconds); To must be after From."
+      : !c ? "Whole video. Fill From / To to download only a clip."
+      : `Only ${clock(c.a ?? 0)} to ${end == null ? "the end" : clock(end)}${end != null ? ` (${clock(end - (c.a ?? 0))})` : ""}.`;
+    $("#v-precise-box").hidden = !c || prefs.format === "mp3" || prefs.premiere; // audio and Premiere clips are always exact
+    addBtn.disabled = prefs.multi ? batch.running || !parseLinks(prefs.links).length : !info || c === null;
+  }
+  for (const [el, key] of [[from, "from"], [to, "to"]] as const) el.addEventListener("input", () => { prefs[key] = el.value; save(true); renderOutput(); });
+  precise.onchange = () => { prefs.precise = precise.checked; save(); renderOutput(); };
+
+  // ----- several links -----
+  const links = $<HTMLTextAreaElement>("#v-links");
+  const batchLive = liveStatus("video-links");
+  $("#v-links-live").append(batchLive.el);
+  function renderLinks() {
+    if (links.value !== prefs.links) links.value = prefs.links;
+    links.readOnly = batch.running;
+    const n = parseLinks(prefs.links).length;
+    $("#v-links-n").textContent = n ? `${n} link${n > 1 ? "s" : ""}. Each one goes to the queue with the options below; links with a playlist only take that video.`
+      : "YouTube and any other supported site, mixed as you like. Text that isn't a link is ignored.";
+    if (batch.running) batchLive.set(`Reading the links: ${batch.done} / ${batch.total}`, batch.done / batch.total);
+    else batchLive.done();
+    const bad = $("#v-links-bad");
+    bad.hidden = batch.running || !batch.failed.length;
+    bad.replaceChildren(...batch.failed.map((f) => { const d = document.createElement("div"); d.textContent = `Could not read ${f.url}: ${f.why}`; return d; }));
+    renderOutput();
+  }
+  batch.changed = () => { if (page.isConnected) renderLinks(); };
+  function setMode(multi: boolean) {
+    prefs.multi = multi;
+    save();
+    probing++; // drops a read in progress
+    info = null;
+    live.done();
+    preview.hidden = true;
+    showMode();
+    if (!multi && prefs.url) probe();
+  }
+  function showMode() {
+    page.querySelectorAll<HTMLElement>("#v-mode button").forEach((b) => b.classList.toggle("on", (b.dataset.multi === "1") === prefs.multi));
+    $("#v-multi").hidden = !prefs.multi;
+    $("#v-form").hidden = prefs.multi;
+    if (prefs.multi) $("#v-list").hidden = true; else renderListChoice();
+    renderFormat();
+    renderLinks();
+  }
+  $("#v-mode").onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-multi]");
+    if (b && (b.dataset.multi === "1") !== prefs.multi) setMode(b.dataset.multi === "1");
+  };
+  links.addEventListener("input", () => { prefs.links = links.value; batch.failed = []; save(true); renderLinks(); });
 
   // ----- playlist / Mix choice -----
   const listBox = $<HTMLInputElement>("#v-whole");
@@ -230,6 +398,8 @@ export function renderVideo(view: HTMLElement) {
   }
   /** "Saved as WEBM (VP9 + Opus)": what the file will be, and whether Premiere can use it. */
   function renderOutput() {
+    renderClip();
+    const clip = readClip();
     const audio = prefs.format === "mp3";
     $("#v-premiere-box").hidden = audio;
     $("#v-audio").hidden = !audio;
@@ -237,22 +407,26 @@ export function renderVideo(view: HTMLElement) {
     const el = $("#v-container");
     if (audio) {
       if (prefs.wav) { el.textContent = "Saved as WAV (48 kHz) for editing in Premiere."; return; }
-      const subs = info && info._type !== "playlist" ? lyricsLangs(info, prefs) : "";
-      const lyr = !prefs.lyrics ? "" : info && info._type !== "playlist" ? (subs ? ` and lyrics (${subs})` : ", no official lyrics for this video") : " and lyrics where the video has them";
+      const subs = !clip && info && info._type !== "playlist" ? lyricsLangs(info, prefs) : "";
+      const lyr = !prefs.lyrics || clip ? "" : info && info._type !== "playlist" ? (subs ? ` and lyrics (${subs})` : ", no official lyrics for this video") : " and lyrics where the video has them";
       el.textContent = `Saved as MP3 320 kbps with tags${prefs.cover ? ", square cover" : ""}${lyr}.`;
       return;
     }
-    if (!info) { el.textContent = ""; return; }
-    if (info._type === "playlist") {
+    if (!info && !prefs.multi) { el.textContent = ""; return; }
+    if (!info || info._type === "playlist") {
       el.textContent = prefs.premiere ? "Each video is saved as MP4 (H.264 + AAC)." : "Each video keeps its best container (usually MKV or WEBM).";
       return;
     }
     const p = predict(info, FORMATS.find((f) => f.id === prefs.format)?.height);
     if (!p) { el.textContent = ""; return; }
+    if (clip && encodesClip(prefs)) {
+      el.textContent = `Clip cut to the exact second, saved as MP4 (H.264 + AAC, ${p.v.height ?? "?"}p): Premiere-ready.`;
+      return;
+    }
     const what = `${p.ext.toUpperCase()} (${[codec(p.v.vcodec), codec(p.a?.acodec)].filter(Boolean).join(" + ")}, ${p.v.height ?? "?"}p)`;
     el.textContent = prefs.premiere
       ? premiereReady(p) ? `Already ${what}: Premiere-ready, no conversion needed.` : `Downloaded as ${what}, then converted to MP4 H.264 + AAC for Premiere.`
-      : `Saved as ${what}.${premiereReady(p) ? "" : " Premiere may not import it: tick the conversion below."}`;
+      : `${clip ? "Original quality, but the clip can start a few seconds before From. " : ""}Saved as ${what}.${premiereReady(p) ? "" : " Premiere may not import it: tick the conversion below."}`;
   }
   const closeMenu = () => {
     menu.hidden = true;
@@ -293,8 +467,7 @@ export function renderVideo(view: HTMLElement) {
     renderFormat();
     await binariesReady;
     const scope = kind === "none" ? [] : whole ? ["--yes-playlist", ...(kind === "mix" ? ["--playlist-end", String(MIX_LIMIT)] : [])] : ["--no-playlist"];
-    const run = async (cookies: string[]) =>
-      invoke<Info>("tool_json", { id: live.stream(), bin: "yt-dlp.exe", args: ["-J", "--no-warnings", "--encoding", "utf-8", "--flat-playlist", ...scope, ...cookies, url] });
+    const run = (cookies: string[]) => readInfo(url, scope, cookies, live.stream());
     let result: Info;
     try {
       result = await run(await cookieArgs(SITE));
@@ -314,7 +487,6 @@ export function renderVideo(view: HTMLElement) {
     const fh = FORMATS.find((f) => f.id === prefs.format)?.height;
     if (fh && info._type !== "playlist" && maxHeight() < fh) prefs.format = "best";
     showInfo(result);
-    addBtn.disabled = false;
     renderFormat();
   }
 
@@ -352,24 +524,27 @@ export function renderVideo(view: HTMLElement) {
   }
 
   $<HTMLFormElement>("#v-form").onsubmit = (e) => { e.preventDefault(); probe(); };
-  urlInput.addEventListener("paste", () => setTimeout(probe, 0));
+  urlInput.addEventListener("paste", (e) => {
+    const text = e.clipboardData?.getData("text") ?? "";
+    if (parseLinks(text).length < 2) return void setTimeout(probe, 0);
+    e.preventDefault(); // several links in the one-link field: switch, keeping what was already listed
+    if (!batch.running) prefs.links = [prefs.links.trim(), ...parseLinks(text)].filter(Boolean).join("\n");
+    setMode(true);
+  });
   urlInput.addEventListener("input", () => { prefs.url = urlInput.value; save(true); renderListChoice(); });
 
   // ----- add to queue -----
   addBtn.onclick = async () => {
-    if (!info) return;
+    if (prefs.multi) return void addAll(prefs, save);
+    const clip = readClip();
+    if (!info || clip === null) return;
     const cookies = await cookieArgs(SITE);
-    const channel = info.channel ?? info.uploader ?? "";
-    // unavailable videos (deleted, region-locked) come back without a title: skip them
-    const entries = (info.entries ?? []).filter((e) => e.title);
-    const skipped = (info.entries?.length ?? 0) - entries.length;
-    const job = info._type === "playlist"
-      ? { module: "video", title: info.title, pill: pillOf(prefs).replace(" · MP4", ""), children: entries.map((e) => videoJob(e, e.channel ?? e.uploader ?? channel, prefs, cookies)) }
-      : videoJob(info, channel, prefs, cookies);
+    const job = jobOf(info, prefs, cookies, clip);
+    const skipped = (info.entries?.length ?? 0) - (job.children?.length ?? 0);
     if (job.children && skipped) banner({ id: "video-skipped", icon: "alert", text: `${skipped} unavailable video${skipped > 1 ? "s" : ""} skipped.` });
     if (job.children && !job.children.length) return banner({ id: "video-empty", tone: "warn", icon: "alert", text: "This playlist has no videos." });
     await addJobs([job]);
-    urlInput.value = prefs.url = "";
+    urlInput.value = prefs.url = from.value = prefs.from = to.value = prefs.to = ""; // the next video must not be cut by mistake
     save();
     preview.hidden = true;
     info = null;
@@ -379,11 +554,9 @@ export function renderVideo(view: HTMLElement) {
     urlInput.focus();
   };
 
-  renderFormat();
-  if (prefs.url) {
-    urlInput.value = prefs.url; // restored after a restart: fetch the preview again
-    probe();
-  }
+  urlInput.value = prefs.url;
+  showMode();
+  if (prefs.url && !prefs.multi) probe(); // restored after a restart: fetch the preview again
   mountQueue(page, "video");
   view.append(page);
 }

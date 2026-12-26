@@ -619,13 +619,14 @@ pub(crate) async fn run_tool(id: &str, label: &str, bin: &str, args: &[String], 
         let noise = line.is_empty()
             || line.starts_with("[hermes]")
             || (parser == Parser::Twitch && line.starts_with("[download]"))
-            || (parser == Parser::Ffmpeg && line.contains('=') && !line.contains(' '))
+            || (matches!(parser, Parser::Ffmpeg | Parser::YtDlp) && ffmpeg_progress(line))
             || (parser == Parser::Percent && percent(line).is_some() && line.len() < 120 && !line.contains(':'));
         if !noise {
             log_line(id, line);
         }
         if let Some(e) = line.strip_prefix("ERROR: ") {
-            error_line = e.to_string();
+            // FFmpeg's exit code for HTTP 403, all yt-dlp says when a clip's link is refused
+            error_line = if e.contains("code 3436169992") { "The site refused the download (HTTP 403). Retry, and check that yt-dlp is up to date in Binaries.".into() } else { e.to_string() };
         } else if let Some((_, e)) = line.split_once("][error] ") {
             error_line = e.to_string(); // gallery-dl: "[download][error] Failed to download ..."
             if parser == Parser::GalleryDl && e.starts_with("Failed to download ") {
@@ -638,6 +639,12 @@ pub(crate) async fn run_tool(id: &str, label: &str, bin: &str, args: &[String], 
             }
         }
         let update = match parser {
+            // a clip (From / To): FFmpeg does the download, `duration` = its length (0 = unknown)
+            Parser::YtDlp if line.starts_with("out_time_us=") => {
+                let done = line["out_time_us=".len()..].parse::<f64>().unwrap_or(0.0).max(0.0) / 1e6;
+                let pct = if duration > 0.0 { (done / duration).min(1.0) } else { 0.0 };
+                Some((pct, if duration > 0.0 { format!("{label} clip {:.0}%", pct * 100.0) } else { format!("{label} clip · {}", clock(done)) }))
+            }
             Parser::YtDlp => line.strip_prefix("[hermes] ").and_then(|p| {
                 let v: Vec<f64> = p.split(' ').map(|x| x.parse().unwrap_or(f64::NAN)).collect();
                 let (done, total, est, speed, eta) = (v[0], v[1], v[2], v[3], v[4]);
@@ -749,6 +756,11 @@ pub(crate) async fn run_tool(id: &str, label: &str, bin: &str, args: &[String], 
         )),
         Err(e) => Err(Stop::Failed(e.to_string())),
     }
+}
+
+/// "frame=12", "speed= 1.5x"…: the key=value lines of FFmpeg's `-progress`.
+fn ffmpeg_progress(line: &str) -> bool {
+    line.split_once('=').is_some_and(|(k, _)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
 }
 
 async fn eagle_step(job: &Job, keep: bool) -> Result<(), Stop> {
