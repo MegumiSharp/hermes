@@ -84,6 +84,13 @@ pub fn bin_dir() -> PathBuf {
     dir
 }
 
+/// Tools that unpack themselves or cache in Windows' temp folder: keep that in hermes-data too.
+fn temp_env() -> [(&'static str, PathBuf); 3] {
+    let dir = data_dir().join("cache").join("tools");
+    fs::create_dir_all(&dir).ok();
+    [("TEMP", dir.clone()), ("TMP", dir.clone()), ("DOTNET_BUNDLE_EXTRACT_BASE_DIR", dir)]
+}
+
 /// Hidden async command for a bundled tool, e.g. `command("yt-dlp.exe")`. The bin dir is put first
 /// on PATH so tools find each other (yt-dlp and gallery-dl call ffmpeg).
 pub fn command(file: &str) -> tokio::process::Command {
@@ -118,6 +125,7 @@ pub fn command(file: &str) -> tokio::process::Command {
     match file {
         "gallery-dl.exe" => drop(c.arg("-o").arg(format!("cache.file={}", cache.join("gallery-dl.sqlite3").display()))),
         "spotdl.exe" => drop(c.env("USERPROFILE", cache.join("spotdl"))), // ~/.spotdl
+        "auto-editor.exe" | "TwitchDownloaderCLI.exe" => drop(c.envs(temp_env())),
         _ => {}
     }
     // below-normal priority: heavy jobs never make the PC sluggish, they just yield to what you're doing
@@ -363,7 +371,7 @@ fn verify(t: &Tool) -> Result<String, String> {
         // libraries (DirectML.dll): nothing to run, check it is a PE file
         return if net::is_exe(&exe) { Ok(String::new()) } else { Err("Corrupt file".into()) };
     }
-    let out = std::process::Command::new(&exe).args(&t.verify).creation_flags(NO_WINDOW).output().map_err(err)?;
+    let out = std::process::Command::new(&exe).args(&t.verify).envs(temp_env()).creation_flags(NO_WINDOW).output().map_err(err)?;
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let ok = if t.verify_text.is_empty() { out.status.success() } else { text.contains(&t.verify_text) };
     if !ok {

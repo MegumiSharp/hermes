@@ -739,3 +739,7 @@ span.yt-av { display: block; }
 #t-disc-live:empty { display: none; }
 .th-disc-scroll { flex: 1; overflow: auto; padding: 24px; }
 .th-discover .yt-card.mine { outline: none; }
+
+/* a select at the end of a card row takes its own width */
+.card .row .select { width: auto; min-width: 150px; flex: none; }
+.card .tw-moment > .mono { flex: 0 0 64px; }

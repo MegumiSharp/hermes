@@ -30,6 +30,19 @@ export async function installTool(id: string): Promise<boolean> {
   return update(id);
 }
 
+/** An optional tool, installed after asking. `why` = what it is for and its size (HTML). */
+export async function ensureTool(id: string, why: string): Promise<boolean> {
+  const s = await toolStatus(id);
+  if (s?.version && s.ok) return true;
+  const yes = await new Promise<boolean>((done) => modal({
+    title: `Download ${s?.name ?? id}?`,
+    body: `<p>${why}</p><p class="sub">Downloaded once from its official releases into hermes-data. Remove it any time from Binaries.</p>`,
+    actions: [{ label: "Cancel", run: () => done(false) }, { label: "Download", primary: true, run: () => done(true) }],
+    onClose: () => done(false),
+  }));
+  return yes && installTool(id);
+}
+
 async function update(id: string): Promise<boolean> {
   updating.set(id, 0);
   rerender();

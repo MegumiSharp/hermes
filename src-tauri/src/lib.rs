@@ -6,6 +6,7 @@ mod lyrics;
 mod mediafire;
 mod models;
 mod net;
+mod notify;
 mod office;
 mod portable;
 mod python;
@@ -113,9 +114,9 @@ fn read_job_file(name: String) -> Result<String, String> {
     fs::read_to_string(data_dir().join("jobs").join(name)).map_err(|e| e.to_string())
 }
 
-/// Copies a result to a user folder ("Keep" in compare mode); creates the folder.
+/// Copies a result to a user folder ("Keep" in compare mode); creates the folder. Async: big videos must not freeze the window.
 #[tauri::command]
-fn copy_file(from: String, to: String) -> Result<(), String> {
+async fn copy_file(from: String, to: String) -> Result<(), String> {
     if let Some(dir) = Path::new(&to).parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -241,6 +242,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             data_path,
             startup_ms,
+            notify::notify,
             load_settings,
             save_settings,
             update::check_update,

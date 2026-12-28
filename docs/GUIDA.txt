@@ -32,7 +32,7 @@ SE NON SI APRE (di solito solo su PC nuovi)
 SU UN ALTRO PC
 --------------
 - Serve Windows 10 o 11 a 64 bit.
-- Senza scheda NVIDIA le conversioni H.264 / H.265 non funzionano e l'AI e' molto piu' lenta.
+- Senza scheda NVIDIA le conversioni H.264 / H.265 usano AMD, Intel o il processore (piu' lento); l'AI e' molto piu' lenta.
 - Eagle va installato a parte.
 - Se i cookie vengono letti dal browser, valgono quelli del browser di quel PC. Se scadono, reimpostali in Hermes.
 

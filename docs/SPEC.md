@@ -1,7 +1,7 @@
 # Hermes — Specification
 
 Portable Windows toolbox for a content creator. One exe, no installer, dark minimal UI.
-Status: all tranches T0–T7 implemented. Manual checklist: `docs/TEST-TODO.md`.
+Status: T0–T39 implemented; what each one did is in `docs/STATUS.md`, the current code in `CLAUDE.md`. Manual checklist: `docs/TEST-TODO.md`.
 
 ---
 

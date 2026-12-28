@@ -12,6 +12,8 @@ import { banner, clearers, flushSettings, h, modal, settings, saveSettings, save
 import { mountBadge, mountTasks, mountToolDots } from "./activity";
 import { mountQueue, setModuleNames } from "./queue";
 import { exportUsage, startUsageTracking, track } from "./usage";
+import { availableEncoders, Encoder, ENCODERS } from "./encoder";
+import { startNotifications } from "./notify";
 import { checkForUpdate, startUpdateChecks } from "./update";
 import { renderBinaries, startBinaryChecks } from "./binaries";
 import { renderVideo } from "./modules/video";
@@ -20,6 +22,7 @@ import { renderRembg } from "./modules/rembg";
 import { renderUpscale } from "./modules/upscale";
 import { renderSpotify } from "./modules/spotify";
 import { renderConverter } from "./modules/converter";
+import { renderSilence } from "./modules/silence";
 import { renderTwitch } from "./modules/twitch";
 import { renderImgConv } from "./modules/imgconv";
 import { renderDocConv } from "./modules/docconv";
@@ -45,7 +48,7 @@ const modules: Module[] = [
   {
     id: "video", name: "Video Downloader", icon: "download", section: "tools", render: renderVideo,
     info: {
-      about: "Downloads videos, playlists and YouTube Mixes, or just the audio. Best quality, 4K, 1440p or 1080p (it tells you the container first), optional conversion to MP4 H.264 for Premiere on your GPU, or MP3 320 kbps with cover.",
+      about: "Downloads videos, playlists and YouTube Mixes, or just the audio. Best quality, 4K, 1440p or 1080p (it tells you the container first), optional conversion to MP4 H.264 for Premiere, or MP3 320 kbps with cover. Can cut the sponsors out of YouTube videos.",
       sources: ["YouTube (videos, Shorts, playlists)", "Vimeo", "TikTok", "Instagram", "X / Twitter", "Facebook", "Twitch (VODs, clips)", "Reddit", "SoundCloud", "Dailymotion", "Bilibili", "and 1,800+ more sites"],
       engine: "yt-dlp + FFmpeg", link: "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md",
     },
@@ -84,17 +87,24 @@ const modules: Module[] = [
   {
     id: "twitch", name: "Twitch", icon: "tv", section: "tools", render: renderTwitch,
     info: {
-      about: "Downloads Twitch VODs fast (subscriber-only ones too, from the public stream), or only a part of them (From / To). A channel that is live downloads from the start of the stream while it is still running; an offline channel can be watched and downloaded the moment it goes live. Muted parts are unmuted when possible. The MP4 is H.264 + AAC: Premiere-ready, no conversion.",
+      about: "Downloads Twitch VODs fast (subscriber-only ones too, from the public stream), or only a part of them (From / To). A channel that is live downloads from the start of the stream while it is still running; an offline channel can be watched and downloaded the moment it goes live. Muted parts are unmuted when possible. From the chat it finds the best moments of a VOD, and turns the chat itself into a video to put over yours. The MP4 is H.264 + AAC: Premiere-ready, no conversion.",
       sources: ["twitch.tv/videos/… (VODs, highlights)", "Subscriber-only VODs (downloaded from Twitch's public stream, no subscription needed)", "twitch.tv/<channel> (live, from the start)", "Clips", "Hidden VODs via TwitchTracker, StreamsCharts or SullyGnome links"],
-      engine: "twitch-dlp + Node.js (installed on first use) + FFmpeg", link: "https://github.com/DmitryScaletta/twitch-dlp",
+      engine: "twitch-dlp + Node.js and TwitchDownloader for the chat (installed on first use) + FFmpeg", link: "https://github.com/DmitryScaletta/twitch-dlp",
     },
   },
   {
     id: "converter", name: "Video Converter", icon: "film", section: "tools", render: renderConverter,
     info: {
-      about: "Converts videos between formats, resizes them up or down (720p to 4K), changes frame rate and quality. Also extracts audio or makes GIFs.",
-      formats: "MP4, MKV, MOV, WebM, AVI and more in; MP4 H.264/H.265 (GPU), ProRes 422, WebM VP9, GIF, MP3, WAV out.",
-      engine: "FFmpeg (NVENC on NVIDIA GPUs)",
+      about: "Converts videos between formats, resizes them up or down (720p to 4K), changes frame rate and quality. Also evens out the volume, extracts audio or makes GIFs.",
+      formats: "MP4, MKV, MOV, WebM, AVI and more in; MP4 H.264/H.265, ProRes 422, WebM VP9, GIF, MP3, WAV out.",
+      engine: "FFmpeg (NVIDIA, AMD or Intel graphics card, or the processor)",
+    },
+  },
+  {
+    id: "silence", name: "Silence Cutter", icon: "volumeX", section: "tools", render: renderSilence,
+    info: {
+      about: "Finds the pauses in a recording and removes them. The Premiere timeline uses your original file with the cuts already made, so you can move or undo each one; or get a new, shorter file. Preview tells you how much gets cut before doing it.",
+      formats: "MP4, MKV, MOV, WebM, MP3, WAV, M4A, FLAC in; Premiere XML or the same format out.", engine: "auto-editor (downloaded on first use)",
     },
   },
   {
@@ -245,7 +255,13 @@ async function renderSettings(view: HTMLElement) {
     <input type="checkbox" class="switch" id="eagle-enabled"></label>
     <label class="row"><div><div class="v">Show system stats in AI tools</div>
     <div class="sub">CPU, RAM, GPU load, VRAM and temperature above BG Removal, Upscale, Stem Separation and Subtitles.</div></div>
-    <input type="checkbox" class="switch" id="show-stats"></label></div>`);
+    <input type="checkbox" class="switch" id="show-stats"></label>
+    <label class="row"><div><div class="v">Notify when everything is finished</div>
+    <div class="sub">A Windows notification when the queue ends (or something fails) while you are in another app.</div></div>
+    <input type="checkbox" class="switch" id="notify-done"></label></div>`);
+  const notify = prefs.querySelector<HTMLInputElement>("#notify-done")!;
+  notify.checked = settings.notifyDone !== false;
+  notify.onchange = () => saveSettings({ notifyDone: notify.checked });
   const eagle = prefs.querySelector<HTMLInputElement>("#eagle-enabled")!;
   eagle.checked = settings.eagleEnabled === true;
   eagle.onchange = () => saveSettings({ eagleEnabled: eagle.checked });
@@ -262,7 +278,7 @@ async function renderSettings(view: HTMLElement) {
     max.value = String(n);
     saveSettings({ maxConcurrent: n });
   };
-  prefs.append(par);
+  prefs.append(par, encoderRow());
   el.append(prefs, anyaCard());
   el.querySelector("#data-path")!.textContent = path;
   (el.querySelector("#open-data") as HTMLElement).onclick = () => revealItemInDir(path);
@@ -280,6 +296,33 @@ async function renderSettings(view: HTMLElement) {
     btn.disabled = false;
   };
   view.append(el);
+}
+
+/** Automatic = the best encoder that really works on this PC; the ones that don't are listed but disabled. */
+function encoderRow(): HTMLElement {
+  const row = h(`<div class="row"><div><div class="v">Video encoder</div>
+    <div class="sub" id="encoder-pc">Checking what this PC can do</div></div>
+    <select class="select" id="encoder"><option value="auto">Automatic</option></select></div>`);
+  const sel = row.querySelector("select")!, sub = row.querySelector(".sub")!;
+  sel.onchange = () => saveSettings({ encoder: sel.value });
+  availableEncoders().then((ok) => {
+    sel.options[0].textContent = `Automatic (${ENCODERS[ok[0]]})`;
+    for (const [id, name] of Object.entries(ENCODERS)) {
+      const o = new Option(id === "cpu" ? name : `${name} graphics card`, id);
+      o.disabled = !ok.includes(id as Encoder);
+      if (o.disabled) o.textContent += " (not on this PC)";
+      sel.append(o);
+    }
+    sel.value = ok.includes(settings.encoder) ? settings.encoder : "auto";
+    sub.textContent = `${gpuName() || "No graphics card found"}. Used by Video Converter and Video Downloader; the processor is slower but works everywhere.`;
+  });
+  return row;
+}
+/** "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Ti (0x00002489) Direct3D11 ...)" → the card's name. */
+function gpuName(): string {
+  const gl = document.createElement("canvas").getContext("webgl");
+  const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+  return String((ext && gl!.getParameter(ext.UNMASKED_RENDERER_WEBGL)) ?? "").match(/, (.+?)(?: \(0x| Direct3D)/)?.[1] ?? "";
 }
 
 const hidden = (): string[] => settings.hiddenTools ?? [];
@@ -451,6 +494,7 @@ async function rememberWindow() {
 await restoreWindow();
 track("launch", { version: await getVersion(), startupMs: await invoke<number>("startup_ms"), pageMs: Math.round(performance.now()) }); // exe start → window shown
 startUsageTracking();
+startNotifications();
 win.onResized(rememberWindow);
 win.onMoved(rememberWindow);
 

@@ -632,7 +632,7 @@ pub(crate) async fn run_tool(id: &str, label: &str, bin: &str, args: &[String], 
             || line.starts_with("[hermes]")
             || (parser == Parser::Twitch && line.starts_with("[download]"))
             || (matches!(parser, Parser::Ffmpeg | Parser::YtDlp) && ffmpeg_progress(line))
-            || (parser == Parser::Percent && percent(line).is_some() && line.len() < 120 && !line.contains(':'));
+            || (parser == Parser::Percent && percent(line).is_some() && (line.contains("ETA ") || line.len() < 120 && !line.contains(':')));
         if !noise {
             log_line(id, line);
         }

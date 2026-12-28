@@ -43,6 +43,9 @@ Aggiornato a ogni tranche. Le prove a mano sono in [TEST-TODO.md](TEST-TODO.md),
 | T34 | Twitch: scarica anche i **VOD solo-abbonati** (li legge dall'API pubblica e li prende dallo stream pubblico, come l'estensione TwitchNoSub, senza bisogno di abbonamento); li segnala con "Subscriber-only · bypassed" | v0.18.0 |
 | T35 | Video Downloader: **From / To** per scaricare solo una clip (video o audio) senza scaricare tutto il video; "Precise cut" taglia al secondo esatto e salva in MP4 pronto per Premiere, spento tiene la qualità originale ma può iniziare qualche secondo prima. **Several links**: incolli tanti link insieme e vanno tutti in coda; quelli che non si leggono restano nella lista col motivo | v0.19.0 |
 | T36 | Hermes tutto in una cartella: la copi o la sposti (anche su un altro PC) e funziona con le stesse impostazioni; niente più file in AppData; Deno incluso (serve a yt-dlp per YouTube); guida in docs/GUIDA.txt; chiudere Hermes durante un download non lo segna più come fallito: riprende al riavvio | v0.20.0 |
+| T37 | Conversioni **senza NVIDIA**: Hermes prova cosa sa fare il PC (NVIDIA, AMD, Intel o processore) e usa il migliore, scelta modificabile in Settings; Video Converter: **volume uniforme** (-14 LUFS, il livello di YouTube); Video Downloader: **taglia gli sponsor** (SponsorBlock); **notifica di Windows** quando la coda finisce e sei in un'altra app | da pubblicare |
+| T38 | Twitch: **momenti migliori** trovati dalla chat (dove accelera di colpo) con Watch / Use / Clip, e **chat come video** trasparente per Premiere o con sfondo scuro | da pubblicare |
+| T39 | Nuovo tool **Silence Cutter**: toglie le pause da una registrazione, come timeline di Premiere (tagli modificabili) o come file nuovo; anteprima di quanto taglia | da pubblicare |
 
 Provato e scartato: FLAC da SpotiFLAC (server non funzionanti), Mornye (app per telefono, estensioni di terzi).
 FLAC abbandonato per scelta (ottobre 2026).

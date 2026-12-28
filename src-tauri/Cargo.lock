@@ -1664,6 +1664,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "vtracer",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

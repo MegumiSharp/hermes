@@ -58,10 +58,17 @@ export const TOOL: Record<string, string[]> = {
   converter: [
     "H.264 for Premiere, ProRes if you're feeling fancy. Your call.",
     "GIFs? In this economy? ...Okay, fine, I'll make one.",
-    "NVENC does the heavy lifting. I just supervise. Elegantly.",
+    "Your graphics card does the heavy lifting. I just supervise. Elegantly.",
     "Lower the resolution for drafts. Nobody needs 4K for a rough cut.",
     "WebM is great for the web. The name kind of gives it away.",
     "Quality 'Small' is for sharing. 'High' is for keeping. Simple.",
+  ],
+  silence: [
+    "Um. Uh. So. ...Gone. All of them.",
+    "Try Preview first. It tells you how much I'd cut.",
+    "Too choppy? Leave more air around speech. Let it breathe.",
+    "The timeline keeps every cut editable. I'm not a monster.",
+    "Fan noise in the background? Pick a stronger level.",
   ],
   imgconv: [
     "Image to SVG? I trace every curve myself. Be impressed.",
@@ -255,7 +262,7 @@ export const IDLE: [string, string][] = [
 
 // the pose that goes with each page (front = her default)
 export const POSE: Record<string, string> = {
-  video: "34view", spotify: "support", gallery: "conference", rembg: "copymachine", upscale: "base", converter: "34view",
+  video: "34view", spotify: "support", gallery: "conference", rembg: "copymachine", upscale: "base", converter: "34view", silence: "support",
   imgconv: "draw", docconv: "impress", pattern: "calc", pixel: "typing", demucs: "support", whisper: "writer",
   audible: "documentation", thumbs: "blank", downloads: "freelance", binaries: "back", settings: "front",
 };

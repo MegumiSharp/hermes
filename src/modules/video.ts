@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { binariesReady, toolStatus } from "../binaries";
 import { cookieArgs, cookieLabel, cookiesModal, isCookieError, markBroken } from "../cookies";
 import { banner, clearers, h, memory } from "../core";
+import { detectEncoder, ENCODERS, videoArgs } from "../encoder";
 import { icon } from "../icons";
 import { addJobs, mountQueue, NewJob, Step } from "../queue";
 import { eagleControls, folderField, liveStatus } from "./common";
@@ -11,7 +12,7 @@ import { parseLinks } from "./links";
 import { parseTime, sectionArg, sectionTag } from "./twitch-core";
 
 type Format = "best" | "2160" | "1440" | "1080" | "mp3";
-type Prefs = { format: Format; folder: string; eagle: boolean; url: string; premiere: boolean; wholeList: boolean; cover: boolean; lyrics: boolean; wav: boolean; from: string; to: string; precise: boolean; multi: boolean; links: string };
+type Prefs = { format: Format; folder: string; eagle: boolean; url: string; premiere: boolean; wholeList: boolean; cover: boolean; lyrics: boolean; wav: boolean; from: string; to: string; precise: boolean; multi: boolean; links: string; sponsor: boolean };
 /** Seconds; a missing end = the beginning / end of the video. */
 type Clip = { a?: number; b?: number };
 
@@ -88,7 +89,10 @@ const premiereReady = (p: { v: Fmt; a?: Fmt; ext: string } | null) => !!p && p.e
 
 // ---------- job building ----------
 
-const NVENC = ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"];
+/** Premiere-ready MP4, by whatever encodes on this PC (`detectEncoder()` first). */
+const mp4 = () => [...videoArgs("h264", 19), "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart"];
+/** SponsorBlock: parts its users marked as sponsor, self-promotion or "like and subscribe". Whole YouTube videos only. */
+const cutsSponsors = (url: string, p: Prefs, clip?: Clip) => p.sponsor && !clip && /youtube\.com|youtu\.be/.test(url);
 /** Clips cut to the exact second are encoded while downloading, straight to a Premiere-ready MP4. Premiere clips always
  *  are: a stream copy starts at the keyframe before From, with the audio ahead of the first picture. */
 const encodesClip = (p: Prefs) => p.format !== "mp3" && (p.precise || p.premiere);
@@ -99,7 +103,7 @@ function clipArgs(p: Prefs, c: Clip): string[] {
     ...(encode || p.format === "mp3" ? ["--force-keyframes-at-cuts"] : []), // audio: exact and instant
     ...(encode ? ["--merge-output-format", "mp4"] : []),
     // FFmpeg does the download here and yt-dlp reports nothing until the end: read FFmpeg's own progress
-    "--downloader-args", `ffmpeg_o:${[...(encode ? NVENC : []), "-progress", "pipe:1"].join(" ")}`];
+    "--downloader-args", `ffmpeg_o:${[...(encode ? mp4() : []), "-progress", "pipe:1"].join(" ")}`];
 }
 
 function download(url: string, p: Prefs, cookies: string[], toMkv: boolean, subLangs = "", clip?: Clip, length = 0): Step {
@@ -107,6 +111,7 @@ function download(url: string, p: Prefs, cookies: string[], toMkv: boolean, subL
     "--newline", "--progress", "--no-colors", "--encoding", "utf-8", "--no-playlist",
     "--progress-template", PROGRESS, "--print", "after_move:[file] %(filepath)s",
     "-o", `${p.folder}\\%(title).150B [%(id)s]${clip ? sectionTag(clip.a, clip.b) : ""}.%(ext)s`, ...cookies, ...(clip ? clipArgs(p, clip) : []),
+    ...(cutsSponsors(url, p, clip) ? ["--sponsorblock-remove", "sponsor,selfpromo,interaction"] : []),
   ];
   const h = FORMATS.find((f) => f.id === p.format)?.height;
   const fmt = p.format !== "mp3"
@@ -119,14 +124,13 @@ function download(url: string, p: Prefs, cookies: string[], toMkv: boolean, subL
   return { type: "run", label: "Downloading", bin: "yt-dlp.exe", parser: "ytDlp", args: [...args, ...fmt, url], ...(clip ? { duration: length } : {}) };
 }
 
-/** H.264 + AAC sources only need a remux; everything else is encoded on the GPU for Premiere. */
+/** H.264 + AAC sources only need a remux; everything else is encoded for Premiere. */
 function convert(duration: number): Step {
-  // ponytail: NVENC only (owner has an RTX 3060 Ti); add a libx264 fallback if Hermes runs on other GPUs
   return {
-    type: "run", label: "Converting for Premiere (NVENC)", bin: "ffmpeg.exe", parser: "ffmpeg", duration, replace: true,
+    type: "run", label: "Converting for Premiere", bin: "ffmpeg.exe", parser: "ffmpeg", duration, replace: true,
     outputs: ["{last_noext}.mp4"],
     args: ["-y", "-i", "{last}", "-map", "0:v:0", "-map", "0:a:0?",
-      ...NVENC, "-progress", "pipe:1", "-nostats", "{last_noext}.mp4"],
+      ...mp4(), "-progress", "pipe:1", "-nostats", "{last_noext}.mp4"],
   };
 }
 
@@ -182,6 +186,7 @@ async function addAll(state: Prefs, save: () => void) {
   show();
   try {
     await binariesReady;
+    await detectEncoder();
     let cookies = await cookieArgs(SITE);
     const next = async (): Promise<void> => {
       const url = todo.shift();
@@ -222,7 +227,7 @@ async function addAll(state: Prefs, save: () => void) {
 // ---------- module ----------
 
 export function renderVideo(view: HTMLElement) {
-  const { state: prefs, save } = memory<Prefs>("video", { format: "best", folder: "", eagle: true, url: "", premiere: false, wholeList: false, cover: true, lyrics: true, wav: false, from: "", to: "", precise: true, multi: false, links: "" });
+  const { state: prefs, save } = memory<Prefs>("video", { format: "best", folder: "", eagle: true, url: "", premiere: false, wholeList: false, cover: true, lyrics: true, wav: false, from: "", to: "", precise: true, multi: false, links: "", sponsor: false });
   // pre-T13 format names
   if ((prefs.format as string) === "1080p") prefs.format = "1080";
   if ((prefs.format as string) === "mp4") Object.assign(prefs, { format: "best", premiere: true });
@@ -263,9 +268,10 @@ export function renderVideo(view: HTMLElement) {
       <div class="sub" id="v-range"></div>
     </div>
     <div class="v-out">
-      <label class="check" id="v-precise-box" title="Encodes the clip on the GPU so it starts and ends exactly where you say. Off: original quality, but it can start a few seconds early."><input type="checkbox" id="v-precise"><span class="box">${icon("check")}</span>Precise cut<span class="s">MP4 H.264, GPU</span></label>
+      <label class="check" id="v-precise-box" title="Encodes the clip again so it starts and ends exactly where you say. Off: original quality, but it can start a few seconds early."><input type="checkbox" id="v-precise"><span class="box">${icon("check")}</span>Precise cut<span class="s">MP4 H.264, <span class="v-enc">GPU</span></span></label>
       <span class="sub" id="v-container"></span>
-      <label class="check" id="v-premiere-box"><input type="checkbox" id="v-premiere"><span class="box">${icon("check")}</span>Convert to MP4 for Premiere<span class="s">H.264 + AAC, GPU</span></label>
+      <label class="check" id="v-premiere-box"><input type="checkbox" id="v-premiere"><span class="box">${icon("check")}</span>Convert to MP4 for Premiere<span class="s">H.264 + AAC, <span class="v-enc">GPU</span></span></label>
+      <label class="check" id="v-sponsor-box" title="YouTube only. Uses SponsorBlock, where viewers mark sponsors, self-promotion and 'like and subscribe' moments. Videos nobody marked stay whole."><input type="checkbox" id="v-sponsor"><span class="box">${icon("check")}</span>Cut out sponsors<span class="s">SponsorBlock</span></label>
       <div class="v-audio" id="v-audio">
         <label class="check" id="v-wav-box" title="Uncompressed WAV at 48 kHz, Premiere's native rate"><input type="checkbox" id="v-wav"><span class="box">${icon("check")}</span>WAV for editing<span class="s">48 kHz</span></label>
         <label class="check" id="v-cover-box" title="The video thumbnail, cropped square like an album cover"><input type="checkbox" id="v-cover"><span class="box">${icon("check")}</span>Embed cover<span class="s">square</span></label>
@@ -284,6 +290,7 @@ export function renderVideo(view: HTMLElement) {
   $(".row2").prepend(...eagleControls(prefs, save, "v-eagle"));
 
   // ----- header chips -----
+  detectEncoder().then((e) => page.querySelectorAll(".v-enc").forEach((x) => (x.textContent = e === "cpu" ? "processor" : `${ENCODERS[e]} GPU`)));
   toolStatus("yt-dlp").then((yt) => {
     $("#v-ytdlp").lastChild!.textContent = yt?.version ? `yt-dlp ${yt.version}` : "yt-dlp missing";
     $("#v-ytdlp").classList.toggle("bad", !yt?.ok);
@@ -402,6 +409,7 @@ export function renderVideo(view: HTMLElement) {
     const clip = readClip();
     const audio = prefs.format === "mp3";
     $("#v-premiere-box").hidden = audio;
+    $("#v-sponsor-box").hidden = !!clip || (!prefs.multi && !!prefs.url && !/youtube\.com|youtu\.be/.test(prefs.url));
     $("#v-audio").hidden = !audio;
     $("#v-cover-box").hidden = $("#v-lyrics-box").hidden = prefs.wav; // WAV can't carry a cover or lyrics
     const el = $("#v-container");
@@ -446,7 +454,7 @@ export function renderVideo(view: HTMLElement) {
   const premiere = $<HTMLInputElement>("#v-premiere");
   premiere.checked = prefs.premiere;
   premiere.onchange = () => { prefs.premiere = premiere.checked; save(); renderOutput(); };
-  for (const key of ["wav", "cover", "lyrics"] as const) {
+  for (const key of ["wav", "cover", "lyrics", "sponsor"] as const) {
     const box = $<HTMLInputElement>(`#v-${key}`);
     box.checked = prefs[key];
     box.onchange = () => { prefs[key] = box.checked; save(); renderFormat(); };
@@ -539,6 +547,7 @@ export function renderVideo(view: HTMLElement) {
     const clip = readClip();
     if (!info || clip === null) return;
     const cookies = await cookieArgs(SITE);
+    await detectEncoder();
     const job = jobOf(info, prefs, cookies, clip);
     const skipped = (info.entries?.length ?? 0) - (job.children?.length ?? 0);
     if (job.children && skipped) banner({ id: "video-skipped", icon: "alert", text: `${skipped} unavailable video${skipped > 1 ? "s" : ""} skipped.` });

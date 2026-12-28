@@ -1,8 +1,9 @@
-// Video Converter module: FFmpeg presets (format, resolution up/down, fps, quality), GPU encoding
-// where it helps. Fast scaling only (Lanczos); AI upscaling is for images (Image Upscale).
+// Video Converter module: FFmpeg presets (format, resolution up/down, fps, quality), encoded by the
+// graphics card when there is one (encoder.ts). Fast scaling only (Lanczos); AI upscaling is for images (Image Upscale).
 import { invoke } from "@tauri-apps/api/core";
 import { binariesReady } from "../binaries";
 import { banner, clearers, h, memory } from "../core";
+import { detectEncoder, ENCODERS, videoArgs } from "../encoder";
 import { icon } from "../icons";
 import { addJobs, mountQueue, NewJob } from "../queue";
 import { fileName, fileTray, folderField, statsBar, stem, TrayItem } from "./common";
@@ -15,10 +16,10 @@ type Quality = "high" | "balanced" | "small";
 const CQ: Record<Quality, number> = { high: 19, balanced: 24, small: 30 };
 
 const PRESETS: Record<string, Preset> = {
-  h264: { label: "MP4 · H.264 (GPU) · for Premiere and sharing", ext: "mp4",
-    args: (q) => ["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", String(CQ[q]), "-b:v", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"] },
-  h265: { label: "MP4 · H.265 (GPU) · smaller files", ext: "mp4",
-    args: (q) => ["-c:v", "hevc_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", String(CQ[q] + 2), "-b:v", "0", "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"] },
+  h264: { label: "MP4 · H.264 · for Premiere and sharing", ext: "mp4",
+    args: (q) => [...videoArgs("h264", CQ[q]), "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"] },
+  h265: { label: "MP4 · H.265 · smaller files", ext: "mp4",
+    args: (q) => [...videoArgs("hevc", CQ[q] + 2), "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart"] },
   prores: { label: "MOV · ProRes 422 · smooth editing, very large", ext: "mov",
     args: (q) => ["-c:v", "prores_ks", "-profile:v", q === "high" ? "3" : q === "balanced" ? "2" : "1", "-pix_fmt", "yuv422p10le", "-c:a", "pcm_s16le"] },
   webm: { label: "WebM · VP9 · for the web", ext: "webm",
@@ -30,6 +31,8 @@ const PRESETS: Record<string, Preset> = {
   wav: { label: "WAV · audio only, lossless", ext: "wav", audioOnly: true, args: () => ["-vn", "-c:a", "pcm_s16le"] },
 };
 const escapeHtml = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+// ponytail: one pass (adjusts as it goes); two-pass loudnorm if someone needs the level exact to the decimal
+const LOUD = ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000"]; // loudnorm outputs 192 kHz unless told otherwise
 const HEIGHTS = [0, 720, 1080, 1440, 2160];
 const FPS = [0, 24, 25, 30, 50, 60];
 const EXTS = ["mp4", "mkv", "mov", "webm", "avi", "m4v", "flv", "wmv", "mts", "ts", "gif"];
@@ -45,7 +48,7 @@ async function probe(path: string): Promise<{ duration: number; height: number; 
 }
 
 export function renderConverter(view: HTMLElement) {
-  const { state, save } = memory("converter", { folder: "", preset: "h264", height: 0, fps: 0, quality: "high" as Quality, tray: [] as TrayItem[] });
+  const { state, save } = memory("converter", { folder: "", preset: "h264", height: 0, fps: 0, quality: "high" as Quality, loud: false, tray: [] as TrayItem[] });
   clearers.set("converter", () => { state.tray = []; save(); });
 
   const page = h(`<div class="page converter">
@@ -61,6 +64,7 @@ export function renderConverter(view: HTMLElement) {
         ${HEIGHTS.map((h) => `<option value="${h}">${h ? `${h}p` : "Keep original"}</option>`).join("")}</select></div>
       <div class="opt"><span class="field-label">Frame rate</span><select class="select" id="c-fps">
         ${FPS.map((f) => `<option value="${f}">${f ? `${f} fps` : "Keep original"}</option>`).join("")}</select></div></div>
+    <label class="check" id="c-loud-box" title="Quiet voices come up, loud peaks come down, to the level YouTube plays at (-14 LUFS)"><input type="checkbox" id="c-loud"><span class="box">${icon("check")}</span>Even out the volume<span class="s">-14 LUFS, YouTube's level</span></label>
     <div class="sub" id="c-hint"></div>
     <div class="opts one" id="c-dest"></div>
     <div class="row2"><button class="btn primary" id="c-go" disabled>${icon("film")}Convert</button></div>
@@ -76,12 +80,20 @@ export function renderConverter(view: HTMLElement) {
     s.onchange = () => { (state as any)[key] = num ? Number(s.value) : s.value; save(); hint(); };
   };
   sel("#c-preset", "preset"); sel("#c-quality", "quality"); sel("#c-height", "height", true); sel("#c-fps", "fps", true);
+  const loud = $<HTMLInputElement>("#c-loud");
+  loud.checked = state.loud;
+  loud.onchange = () => { state.loud = loud.checked; save(); };
+  let encoder = "";
+  detectEncoder().then((e) => { encoder = e === "cpu" ? "Encoded by the processor: slower than a graphics card, same quality." : `Encoded by the ${ENCODERS[e]} graphics card.`; hint(); });
   function hint() {
     const p = PRESETS[state.preset];
+    $("#c-loud-box").hidden = !canLoud();
     $("#c-video-opts").hidden = !!p.audioOnly;
     $("#c-hint").textContent = p.audioOnly ? state.preset === "audio" ? "Copies the audio track as it is: M4A for AAC, OPUS, MP3, FLAC… No re-encoding, so it takes seconds." : "Extracts the audio track." :
-      state.height ? `Resized to ${state.height}p with Lanczos (aspect ratio kept). Enlarging adds no detail: for real detail use Image Upscale on stills.` : "";
+      state.height ? `Resized to ${state.height}p with Lanczos (aspect ratio kept). Enlarging adds no detail: for real detail use Image Upscale on stills.` : ["h264", "h265"].includes(state.preset) ? encoder : "";
   }
+  /** A copied track can't be changed, a GIF has none. */
+  function canLoud() { return !["audio", "gif"].includes(state.preset); }
 
   const tray = fileTray({ id: "c-drop", label: "Drop videos here", exts: EXTS, multiple: true, paste: true },
     () => state.tray, (l) => { state.tray = l; save(); }, () => update());
@@ -108,7 +120,7 @@ export function renderConverter(view: HTMLElement) {
       module: "converter", title: fileName(input), pill: tag, source: input,
       steps: [{
         type: "run", label: "Converting", bin: "ffmpeg.exe", parser: "ffmpeg", duration, outputs: [output],
-        args: ["-y", "-i", input, ...(gifVf < 0 && vf.length ? ["-vf", vf.join(",")] : []), ...args, "-progress", "pipe:1", "-nostats", output],
+        args: ["-y", "-i", input, ...(gifVf < 0 && vf.length ? ["-vf", vf.join(",")] : []), ...args, ...(state.loud && canLoud() && audio ? LOUD : []), "-progress", "pipe:1", "-nostats", output],
       }],
     };
   }
@@ -116,6 +128,7 @@ export function renderConverter(view: HTMLElement) {
   go.onclick = async () => {
     go.disabled = true;
     await binariesReady;
+    await detectEncoder();
     await invoke("make_dirs", { paths: [state.folder] });
     // one unreadable video (or one without audio) must not stop the rest of a folder
     const todo = tray.pending();

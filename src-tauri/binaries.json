@@ -94,6 +94,27 @@
     "optional": true
   },
   {
+    "id": "twitch-chat",
+    "name": "TwitchDownloader (chat)",
+    "api": "https://api.github.com/repos/lay295/TwitchDownloader/releases/latest",
+    "asset": "TwitchDownloaderCLI-*-Windows-x64.zip",
+    "files": ["TwitchDownloaderCLI.exe"],
+    "verify": ["--version"],
+    "verifyText": "TwitchDownloaderCLI",
+    "notify": false,
+    "optional": true
+  },
+  {
+    "id": "auto-editor",
+    "name": "auto-editor (silences)",
+    "api": "https://api.github.com/repos/WyattBlue/auto-editor/releases/latest",
+    "asset": "auto-editor-windows-x86_64.exe",
+    "files": ["auto-editor.exe"],
+    "verify": ["--version"],
+    "notify": false,
+    "optional": true
+  },
+  {
     "id": "audible",
     "name": "audible-cli",
     "api": "https://api.github.com/repos/mkb79/audible-cli/releases/latest",

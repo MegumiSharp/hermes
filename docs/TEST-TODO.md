@@ -199,10 +199,25 @@ Tieni **Eagle aperto** per i test con Eagle.
 - [ ] Dopo l'aggiornamento Hermes chiede "Do you use Eagle?": rispondi; in Settings → Eagle puoi cambiarlo.
 - [ ] Se la coda è in "Pause all", sopra la coda vedi "The queue is paused" con **Resume all**.
 
+## 37. Encoder, volume, sponsor, notifiche
+- [ ] Settings → **Video encoder**: "Automatic (NVIDIA)" e il nome della tua scheda. Su un PC senza NVIDIA prova una conversione: deve funzionare.
+- [ ] Video Converter → **Even out the volume** su un video con voce bassa: si sente allo stesso livello di YouTube.
+- [ ] Video Downloader → **Cut out sponsors** su un video sponsorizzato: lo sponsor non c'è più.
+- [ ] Metti in coda qualcosa e passa a un'altra app: alla fine arriva la notifica di Windows (non compare con "Non disturbare").
+
+## 38. Chat di Twitch
+- [ ] Controlla un VOD e premi **Find best moments**: i momenti hanno senso? **Watch** apre Twitch in quel punto, **Clip** scarica il pezzo.
+- [ ] **Make chat video** trasparente: importalo in Premiere sopra il video, stessi From / To. È in sincrono?
+
+## 39. Silence Cutter
+- [ ] Una tua registrazione, **Preview the cut**: la percentuale è credibile? Se taglia parole, alza "Air left around speech" o scegli un livello più basso.
+- [ ] **Premiere timeline**: File > Importa l'.xml, apri la sequenza: i tagli ci sono e il video è collegato.
+
 ## Limiti noti (da sapere mentre provi)
 - Serve il **Visual C++ Redistributable 2015-2022** (c'è su quasi tutti i PC; se Hermes non parte su un altro PC, è questo).
 - Il primo avvio estrae ~450 MB di strumenti: qualche secondo.
-- MP4 Converted usa NVENC: funziona solo con GPU NVIDIA.
+- Senza scheda video adatta le conversioni usano il processore: stessa qualità, più lente. AMD e Intel non sono mai stati provati su un PC vero.
+- Chat di Twitch: solo VOD ancora su Twitch (i VOD cancellati non hanno più la chat). Il video trasparente pesa circa 300 MB al minuto.
 - Upscale video: tutti i frame del video stanno su disco durante l'elaborazione (alcuni GB al minuto).
 - Gallery: file con lo stesso nome dentro la stessa galleria vengono selezionati/esclusi insieme.
 - Audible: togliere il DRM può violare i termini di Audible e la legge sul diritto d'autore (anche per uso personale). Usalo per i tuoi backup.
