@@ -403,6 +403,15 @@ New tool for fast Twitch downloads (the owner edits a channel), built on twitch-
   nodejs.org) and twitch-dlp.js into hermes-data/bin/twitch (~35 MB, nothing installed on Windows). twitch-dlp
   updates itself quietly once per session when a newer release exists.
 
+## 33. One portable folder (T36)
+
+- The Hermes folder is the whole app: copy or move it, also to another PC, and it works with the same settings, models,
+  tools, cookies and queue. Nothing is kept in AppData (browser profile and tool caches are in hermes-data).
+- On the first start in a new place, saved paths into the Hermes folder follow it. A "Save to" folder whose drive or user
+  folder doesn't exist there becomes `Downloads` inside the Hermes folder; the others stay as they are.
+- Deno is bundled: yt-dlp needs a JavaScript runtime for YouTube and it can't be assumed on the PC.
+- `docs/GUIDA.txt` (Italian): how to copy, start from scratch, back up. Shipped next to a clean exe in the Installer folder.
+
 ## 9. Delivery tranches
 
 Each tranche ends with a working, committed build. Later tranches never require reworking earlier ones.

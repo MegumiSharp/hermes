@@ -111,6 +111,15 @@ pub fn command(file: &str) -> tokio::process::Command {
     c.env("HF_HOME", data_dir().join("models").join("hf"));
     c.env("HF_HUB_DISABLE_SYMLINKS_WARNING", "1");
     c.env("TECTONIC_CACHE_DIR", data_dir().join("cache").join("tectonic")); // TeX packages it downloads on first use
+    // so do tool caches (portable.rs). Not by moving APPDATA: yt-dlp and gallery-dl look there for the browsers' cookies
+    let cache = data_dir().join("cache");
+    c.env("XDG_CACHE_HOME", &cache); // yt-dlp, Deno
+    c.env("PIP_NO_CACHE_DIR", "1");
+    match file {
+        "gallery-dl.exe" => drop(c.arg("-o").arg(format!("cache.file={}", cache.join("gallery-dl.sqlite3").display()))),
+        "spotdl.exe" => drop(c.env("USERPROFILE", cache.join("spotdl"))), // ~/.spotdl
+        _ => {}
+    }
     // below-normal priority: heavy jobs never make the PC sluggish, they just yield to what you're doing
     c.creation_flags(NO_WINDOW | BELOW_NORMAL_PRIORITY);
     c

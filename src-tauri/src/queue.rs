@@ -7,7 +7,10 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     process::Stdio,
-    sync::{LazyLock, Mutex, OnceLock},
+    sync::{
+        LazyLock, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tauri::{AppHandle, Emitter};
@@ -236,7 +239,9 @@ fn lock() -> std::sync::MutexGuard<'static, Queue> {
 fn with<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
     let mut q = lock();
     let r = f(&mut q);
-    write_json(&path(), &*q).ok();
+    if !CLOSING.load(Relaxed) {
+        write_json(&path(), &*q).ok();
+    }
     if let Some(app) = APP.get() {
         app.emit("queue", &*q).ok();
     }
@@ -258,8 +263,12 @@ fn kill(id: &str) {
     }
 }
 
+/// Set on exit: a tool killed by `shutdown` must not be saved as a failed job, nor the next one started.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
 /// Kills every running tool (app exit). States stay Running and become Queued on next launch.
 pub fn shutdown() {
+    CLOSING.store(true, Relaxed);
     let ids: Vec<String> = PIDS.lock().unwrap().keys().cloned().collect();
     ids.iter().for_each(|id| kill(id));
 }
@@ -557,6 +566,9 @@ const SPOTDL_STAGES: [(&str, f64); 5] =
     [("Searching for song", 0.1), ("Getting audio meta", 0.2), ("Downloading", 0.3), ("Embedding metadata", 0.9), ("Done", 1.0)];
 
 pub(crate) async fn run_tool(id: &str, label: &str, bin: &str, args: &[String], parser: Parser, duration: f64) -> Result<Vec<String>, Stop> {
+    if CLOSING.load(Relaxed) {
+        return Err(Stop::Cancelled);
+    }
     let mut child = binaries::command(bin)
         .args(args)
         .stdin(Stdio::null())

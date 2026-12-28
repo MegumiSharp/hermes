@@ -7,6 +7,7 @@ mod mediafire;
 mod models;
 mod net;
 mod office;
+mod portable;
 mod python;
 mod queue;
 mod rembg;
@@ -207,6 +208,7 @@ pub(crate) fn urlencoding_decode(s: &str) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     LazyLock::force(&STARTED);
+    portable::prepare(); // before any thread, window or settings read
     update::cleanup_old_exe();
     tauri::Builder::default()
         // one Hermes at a time: a second launch would run the same queue twice (restarting downloads);

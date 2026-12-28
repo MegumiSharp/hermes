@@ -60,7 +60,7 @@ if (only("perf")) {
   check(Object.keys(JSON.parse(readFileSync(verified, "utf8"))).length >= 3, "startup verification is cached per tool");
   const s0 = Date.now();
   const st = await invoke(page, "binaries_init");
-  check(st.every((s) => s.ok), "all tools working");
+  check(st.every((s) => s.ok || s.optional), `all bundled tools working ${st.filter((s) => !s.ok && !s.optional).map((s) => s.id)}`);
   check(Date.now() - s0 < 3000, `cached binaries_init is fast (${Date.now() - s0} ms, first launch ${Date.now() - t0} ms incl. startup)`);
   const t = await invoke(page, "thumbnail", { path: thumb });
   check(existsSync(t) && t.includes("thumbs"), "thumbnail command writes a cached preview");

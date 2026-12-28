@@ -21,8 +21,9 @@ export async function serveGallery(dir, ffmpeg, extra = 0) {
     if (!name || name === "index.html") { res.writeHead(200, { "content-type": "text/html" }); return res.end(page); }
     const f = files.find(([n]) => n === name);
     if (!f) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { "content-type": name.endsWith(".png") ? "image/png" : "image/jpeg" });
-    res.end(readFileSync(join(dir, name)));
+    const body = readFileSync(join(dir, name)); // with its length: gallery-dl 1.32.23 reports "No data received" without it
+    res.writeHead(200, { "content-length": body.length, "content-type": name.endsWith(".png") ? "image/png" : "image/jpeg" });
+    res.end(body);
   });
   // gallery-dl's generic extractor drops any port from the URL: the page must be on port 80
   await new Promise((ok, no) => { server.once("error", no); server.listen(80, "127.0.0.1", ok); });

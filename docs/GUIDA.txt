@@ -1,0 +1,47 @@
+HERMES - GUIDA RAPIDA
+=====================
+
+COPIARE HERMES (con impostazioni, modelli e strumenti)
+------------------------------------------------------
+1. Chiudi Hermes.
+2. Copia tutta la cartella "Hermes" (quella con Hermes.exe e hermes-data) dove vuoi:
+   un altro disco, una chiavetta, un altro PC.
+3. Apri Hermes.exe dalla nuova cartella. Hermes si accorge dello spostamento e sistema i percorsi da solo.
+
+- La cartella ha decine di migliaia di file: su una chiavetta fai prima uno zip.
+- Non metterla in "C:\Program Files": li' Windows blocca la scrittura.
+- Se una cartella "Save to" non esiste sul nuovo PC, Hermes usa "Downloads" dentro la sua cartella.
+- Dentro ci sono i tuoi cookie, cioe' i tuoi accessi ai siti: non darla ad altri.
+  A un'altra persona dai solo Hermes.exe di questa cartella Installer.
+- Apri una sola copia alla volta: se ne lanci una seconda, torna in primo piano quella gia' aperta.
+
+PARTIRE DA ZERO
+---------------
+1. Crea una cartella vuota e copiaci dentro Hermes.exe (da questa cartella Installer).
+2. Aprilo. Non si installa niente: il primo avvio e' piu' lento perche' prepara gli strumenti in hermes-data.
+3. Se Windows mostra "Windows ha protetto il PC": Ulteriori informazioni > Esegui comunque
+   (l'exe non ha una firma digitale a pagamento).
+I modelli AI (separazione audio, sottotitoli, sfondi), LibreOffice e lo strumento di Twitch
+si scaricano al primo uso.
+
+SE NON SI APRE (di solito solo su PC nuovi)
+-------------------------------------------
+- "MSVCP140.dll non trovato": installa vc_redist.x64.exe (Microsoft, in questa cartella).
+- La finestra non compare: installa MicrosoftEdgeWebview2Setup.exe (Microsoft, serve internet).
+
+SU UN ALTRO PC
+--------------
+- Serve Windows 10 o 11 a 64 bit.
+- Senza scheda NVIDIA le conversioni H.264 / H.265 non funzionano e l'AI e' molto piu' lenta.
+- Eagle va installato a parte.
+- Se i cookie vengono letti dal browser, valgono quelli del browser di quel PC. Se scadono, reimpostali in Hermes.
+
+BACKUP
+------
+Copia la cartella "Hermes" a programma chiuso. Per salvare solo le impostazioni bastano, in hermes-data:
+settings.json, cookies e backdrops.
+
+AGGIORNAMENTI
+-------------
+Hermes si aggiorna da solo. L'exe in questa cartella resta alla versione con cui e' stato copiato:
+quella piu' recente e' su https://github.com/MegumiSharp/hermes/releases
