@@ -64,7 +64,16 @@ if (only("source")) {
   check(["ok", "fixed"].includes(song.src?.status), `reliable source found (${song.src?.status}: "${song.src?.title}" by ${song.src?.channel})`);
   check(!/osu|Yinchiko|VinCent/i.test(`${song.src.title} ${song.src.channel}`), "not a fan / osu! upload");
   check(/Jamie Paige/i.test(song.src.channel), "official artist source");
+  const shown = async () => (await page.textContent(".s-row .s-q")).trim();
+  const opus = await shown();
+  check(/^OPUS \d{2,3} kbps$/.test(opus), `format and bitrate per song: ${opus}`);
+  check((await page.textContent(".s-head")).includes(opus), "and for the whole list");
   await page.screenshot({ path: join(OUT, "t15-checked.png") });
+  await page.selectOption("#s-format", "m4a");
+  check(/^M4A \d{2,3} kbps$/.test(await shown()), `follows the chosen format: ${await shown()}`);
+  await page.selectOption("#s-format", "mp3");
+  check((await shown()) === "MP3 320 kbps", "MP3 320 kbps");
+  await page.selectOption("#s-format", "opus");
   await page.click("#s-add");
   const { j, progress } = await watchJob(page, seen);
   check(j.state === "done", `download done${j.error ? ": " + j.error : ""}`);
@@ -72,6 +81,29 @@ if (only("source")) {
   const log = await invoke(page, "queue_log", { id: j.id });
   check(!log.some((l) => l.includes("Searching for song")), "spotDL used the checked source (no search of its own)");
   check(readdirSync(S).some((f) => /BIRDBRAIN.*\.opus$/i.test(f)), `saved as Opus: ${readdirSync(S).join(", ")}`);
+  const file = join(S, readdirSync(S).find((f) => /BIRDBRAIN.*\.opus$/i.test(f)));
+  const info = JSON.parse(execFileSync(join(DATA, "bin", "ffprobe.exe"), ["-v", "error", "-select_streams", "a:0", "-show_entries", "packet=size:stream=codec_name:format=duration", "-of", "json", file], { maxBuffer: 1e9 }));
+  const real = info.packets.reduce((a, p) => a + Number(p.size), 0) * 8 / Number(info.format.duration) / 1000;
+  check(info.streams[0].codec_name === "opus" && Math.abs(real - parseInt(opus.slice(5))) <= 6, `the saved file really is Opus at ${real.toFixed(0)} kbps (shown: ${opus})`);
+}
+
+if (only("lost")) {
+  // one good song and one whose video doesn't exist: spotDL exits with 0, Hermes must not say "done"
+  const good = settingsFile().spotify.songs[0];
+  const { src, use, ...song } = good;
+  const list = [{ ...song, download_url: src.url }, { ...song, name: "Gone", song_id: "0000000000000000000000", url: "https://open.spotify.com/track/0000000000000000000000", download_url: "https://music.youtube.com/watch?v=AAAAAAAAAAA" }];
+  const listFile = await invoke(page, "write_job_file", { name: "lost-test.spotdl", text: JSON.stringify(list) });
+  const L = join(W, "lost");
+  await invoke(page, "queue_add", { jobs: [{ module: "spotify", title: "lost", pill: "OPUS", steps: [{ type: "run", label: "Downloading", bin: "spotdl.exe", parser: "spotDl", duration: 2,
+    args: ["download", listFile, "--output", `${L}\\{artists} - {title}.{output-ext}`, "--format", "opus", "--bitrate", "disable", "--print-errors", "--simple-tui"] }] }] });
+  const { j } = await watchJob(page, seen);
+  check(j.state === "failed" && j.error.startsWith("1 of 2 songs not downloaded: Jamie Paige - Gone."), `missing song reported: ${j.state} "${j.error}"`);
+  check(readdirSync(L).length === 1, "the other song is saved");
+  const log = await invoke(page, "queue_log", { id: j.id });
+  check(log.filter((l) => l.startsWith("> Downloading")).length === 2, "tried twice on its own");
+  // YouTube may refuse the good song too on the first try (that is why there is a second one)
+  check(log.filter((l) => l.startsWith("Downloaded ")).length === 1, `the good song is downloaded once (${log.some((l) => l.startsWith("Skipping")) ? "second try skipped it" : "saved by the second try"})`);
+  await page.screenshot({ path: join(OUT, "t15-lost.png") });
 }
 
 check(app.errors.length === 0, `no console errors ${app.errors.join(" | ")}`);

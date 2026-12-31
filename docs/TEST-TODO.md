@@ -213,6 +213,10 @@ Tieni **Eagle aperto** per i test con Eagle.
 - [ ] Una tua registrazione, **Preview the cut**: la percentuale è credibile? Se taglia parole, alza "Air left around speech" o scegli un livello più basso.
 - [ ] **Premiere timeline**: File > Importa l'.xml, apri la sequenza: i tagli ci sono e il video è collegato.
 
+## 40. Spotify: formato e bitrate
+- [ ] Incolla un album: ogni brano mostra per esempio "OPUS 129 kbps", in alto l'intervallo di tutta la lista; cambiando Format cambiano anche i valori.
+- [ ] Se un brano non si scarica il lavoro è rosso con "1 of 12 songs not downloaded"; Retry prende solo i mancanti.
+
 ## Limiti noti (da sapere mentre provi)
 - Serve il **Visual C++ Redistributable 2015-2022** (c'è su quasi tutti i PC; se Hermes non parte su un altro PC, è questo).
 - Il primo avvio estrae ~450 MB di strumenti: qualche secondo.

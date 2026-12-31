@@ -381,7 +381,12 @@ async fn run(id: String) {
                 let fill = |s: &String| fill_placeholders(s, &last);
                 let args: Vec<String> = args.iter().map(fill).collect();
                 let outputs: Vec<String> = outputs.iter().map(fill).collect();
-                run_tool(&id, &label, &bin, &args, parser, duration).await.map(|mut found| {
+                let mut ran = run_tool(&id, &label, &bin, &args, parser, duration).await;
+                // YouTube Music refuses a song now and then: a second run gets only the missing ones
+                if parser == Parser::SpotDl && matches!(ran, Err(Stop::Failed(_))) {
+                    ran = run_tool(&id, &label, &bin, &args, parser, duration).await;
+                }
+                ran.map(|mut found| {
                     found.extend(outputs);
                     found
                 })
@@ -562,8 +567,8 @@ fn clock(secs: f64) -> String {
 
 /// Runs one tool step; Ok(output files it reported).
 /// spotDL --simple-tui prints "<song>: <stage>"; share of the song done at each stage.
-const SPOTDL_STAGES: [(&str, f64); 5] =
-    [("Searching for song", 0.1), ("Getting audio meta", 0.2), ("Downloading", 0.3), ("Embedding metadata", 0.9), ("Done", 1.0)];
+const SPOTDL_STAGES: [(&str, f64); 6] =
+    [("Searching for song", 0.1), ("Getting audio meta", 0.2), ("Downloading", 0.3), ("Embedding metadata", 0.9), ("Done", 1.0), ("Skipped", 1.0)];
 
 pub(crate) async fn run_tool(id: &str, label: &str, bin: &str, args: &[String], parser: Parser, duration: f64) -> Result<Vec<String>, Stop> {
     if CLOSING.load(Relaxed) {
@@ -596,6 +601,7 @@ pub(crate) async fn run_tool(id: &str, label: &str, bin: &str, args: &[String], 
     // only tools that talk to sites can be rate-limited; local ones (Demucs, Whisper, Real-ESRGAN, FFmpeg) never are
     let networked = !matches!(parser, Parser::Percent | Parser::Ffmpeg);
     let mut stages: HashMap<String, f64> = HashMap::new(); // SpotDl: song -> share done
+    let mut lost = 0u32; // SpotDl: songs it gave up on
     tick(id, 0.0, label.into());
     log_line(id, &format!("> {label}: {bin} {}", args.join(" ")));
 
@@ -609,6 +615,9 @@ pub(crate) async fn run_tool(id: &str, label: &str, bin: &str, args: &[String], 
         let line = line.trim();
         if parser == Parser::GalleryDl && line.contains("Incomplete/Missing file import") {
             pending += 1;
+        }
+        if parser == Parser::SpotDl && spotdl_lost(line) {
+            lost += 1;
         }
         if let Some(f) = line.strip_prefix("[file] ") {
             files.push(f.to_string());
@@ -761,12 +770,36 @@ pub(crate) async fn run_tool(id: &str, label: &str, bin: &str, args: &[String], 
         let note = note.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         with(|q| if let Some(j) = job_mut(q, id) { j.note = note });
     }
+    // spotDL exits with 0 even when songs are missing
+    if lost > 0 && matches!(status, Ok(ref s) if s.success()) {
+        let mut names: Vec<&str> = stages.iter().filter(|(_, v)| **v < 1.0).map(|(s, _)| s.as_str()).collect();
+        names.sort();
+        // long names wrap in spotDL's output and can't be read back: then only the number
+        let which = if names.len() == lost as usize { format!(": {}{}", names[..names.len().min(3)].join(", "), if names.len() > 3 { "…" } else { "" }) } else { String::new() };
+        return Err(Stop::Failed(format!("{lost} of {:.0} songs not downloaded{which}. Retry gets only the missing ones.", duration.max(lost as f64))));
+    }
     match status {
         Ok(s) if s.success() => Ok(files),
         Ok(s) => Err(Stop::Failed(
             [error_line, last_line].into_iter().find(|l| !l.is_empty()).unwrap_or(format!("{bin} exited with {s}")),
         )),
         Err(e) => Err(Stop::Failed(e.to_string())),
+    }
+}
+
+/// spotDL's --print-errors summary, one per song: "https://open.spotify.com/track/<id> - AudioProviderError: …".
+fn spotdl_lost(line: &str) -> bool {
+    line.strip_prefix("https://open.spotify.com/track/").and_then(|r| r.split_once(' ')).is_some_and(|(_, why)| why.starts_with('-'))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn spotdl_reports_lost_songs() {
+        assert!(super::spotdl_lost("https://open.spotify.com/track/2DAZakhs7RRCoM6pvLpUEz - AudioProviderError:"));
+        assert!(super::spotdl_lost("https://open.spotify.com/track/2DAZakhs7RRCoM6pvLpUEz -"));
+        assert!(!super::spotdl_lost("https://open.spotify.com/track/2DAZakhs7RRCoM6pvLpUEz"));
+        assert!(!super::spotdl_lost("https://music.youtube.com/watch?v=dBLzh47wdrU"));
     }
 }
 

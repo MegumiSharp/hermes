@@ -538,6 +538,7 @@ input.num { width: 72px; height: 30px; padding: 0 8px; border: 1px solid var(--b
 .live-log { max-height: 180px; margin: 0; }
 .live.failed .live-t { color: var(--danger); white-space: normal; }
 .live.failed .bar i { background: var(--danger); }
+.s-q { flex: none; white-space: nowrap; }
 .s-src { display: flex; align-items: center; gap: 6px; flex: none; }
 .s-src .btn.sm { height: 24px; padding: 0 8px; }
 

@@ -16,6 +16,9 @@ const meta = parseMeta([
   "not a line",
 ]);
 check(meta.size === 9, "parses yt-dlp lines, skips junk");
+const rates = parseMeta(["HzdD8kbDzZA\tT\tA\tC\t225\twebm\t128.93", "HzdD8kbDzZA\tT\tA\tC\t225\tm4a\t129.6", "QAo_Ycocl1E\tT\tA\tC\t296\twebm\tNA"]);
+check(JSON.stringify(rates.get("HzdD8kbDzZA").audio) === '{"webm":129,"m4a":130}', "bitrate of both formats merged into one video");
+check(JSON.stringify(rates.get("QAo_Ycocl1E").audio) === "{}", "unknown bitrate left out");
 const birdbrain = { name: "BIRDBRAIN", artist: "Jamie Paige", artists: ["Jamie Paige", "OK Glass"], album_name: "BIRDBRAIN", duration: 256 };
 check(distrust(birdbrain, meta.get("5r6_VxEihAA")) !== null, `osu! upload rejected (${distrust(birdbrain, meta.get("5r6_VxEihAA"))})`);
 check(distrust(birdbrain, meta.get("AjMRCfbdYM8")) !== null, `fan upload rejected (${distrust(birdbrain, meta.get("AjMRCfbdYM8"))})`);

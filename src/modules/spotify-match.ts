@@ -1,7 +1,9 @@
 // Pure: is a YouTube video a trustworthy source for a Spotify track? spotDL's own pick can be a
 // fan upload (osu! beatmaps, covers, nightcore...). Imported by tests under plain node.
 
-export type Meta = { id: string; title: string; artist: string; channel: string; duration: number };
+/** kbps YouTube Music reports for its own audio: webm = Opus, m4a = AAC. */
+export type Audio = { webm?: number; m4a?: number };
+export type Meta = { id: string; title: string; artist: string; channel: string; duration: number; audio: Audio };
 export type Track = { name: string; artist: string; artists?: string[]; album_name?: string; duration: number };
 
 // versions that sound different from the record; fine only when the Spotify title says so too
@@ -25,17 +27,21 @@ export function distrust(t: Track, m: Meta): string | null {
   return null;
 }
 
-/** Parses yt-dlp `--print "%(id)s\t%(title)s\t%(artist)s\t%(channel)s\t%(duration)s"` lines. */
+/** Parses yt-dlp `--print META_PRINT` lines: one per audio format of a video (META_FORMAT), merged by id. */
 export function parseMeta(lines: string[]): Map<string, Meta> {
   const out = new Map<string, Meta>();
   for (const l of lines) {
-    const [id, title, artist, channel, duration] = l.split("\t");
+    const [id, title, artist, channel, duration, ext, abr] = l.split("\t");
     if (!id || duration === undefined || !/^[\w-]{11}$/.test(id)) continue;
     const na = (s: string) => (s === "NA" ? "" : s);
-    out.set(id, { id, title: na(title), artist: na(artist), channel: na(channel), duration: Number(duration) || 0 });
+    const audio: Audio = { ...out.get(id)?.audio };
+    if ((ext === "webm" || ext === "m4a") && Number(abr)) audio[ext] = Math.round(Number(abr));
+    out.set(id, { id, title: na(title), artist: na(artist), channel: na(channel), duration: Number(duration) || 0, audio });
   }
   return out;
 }
 
-export const META_PRINT = "%(id)s\t%(title)s\t%(artist)s\t%(channel)s\t%(duration)s";
+export const META_PRINT = "%(id)s\t%(title)s\t%(artist)s\t%(channel)s\t%(duration)s\t%(ext)s\t%(abr)s";
+// the two formats spotDL downloads (bestaudio[ext=webm] for Opus, bestaudio[ext=m4a] for M4A)
+export const META_FORMAT = "(ba[ext=webm],ba[ext=m4a])/ba/b";
 export const videoId = (url: string) => url.match(/[?&]v=([\w-]{11})/)?.[1] ?? "";

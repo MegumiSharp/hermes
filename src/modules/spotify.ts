@@ -9,9 +9,9 @@ import { clearers, h, memory } from "../core";
 import { icon } from "../icons";
 import { addJobs, mountQueue } from "../queue";
 import { folderField, liveStatus, paths } from "./common";
-import { distrust, META_PRINT, parseMeta, videoId } from "./spotify-match";
+import { type Audio, distrust, META_FORMAT, META_PRINT, parseMeta, videoId } from "./spotify-match";
 
-type Source = { url: string; title: string; channel: string; status: "ok" | "fixed" | "none"; why?: string };
+type Source = { url: string; title: string; channel: string; status: "ok" | "fixed" | "none"; why?: string; audio?: Audio };
 type Song = {
   name: string; artist: string; artists: string[]; album_name: string; duration: number; year?: number; url: string;
   download_url?: string | null; src?: Source; use?: boolean; // use = download even without a reliable source
@@ -22,6 +22,8 @@ const FORMATS = {
   mp3: { label: "MP3 320 kbps (re-encoded, for old players)", bitrate: "320k" },
 } as const;
 type Format = keyof typeof FORMATS;
+/** kbps of the saved file: YouTube Music's own for Opus and M4A, always 320 for MP3. */
+const kbps = (s: Song, f: Format) => (f === "mp3" ? 320 : s.src?.audio?.[f === "opus" ? "webm" : "m4a"]);
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 const cut = (s: string) => (s.length > 70 ? `${s.slice(0, 70)}…` : s);
 
@@ -36,11 +38,17 @@ async function streamTool(bin: string, args: string[], onLine?: (l: string) => v
   await invoke("tool_stream", { id: live.stream(onLine), bin, args });
 }
 
-/** yt-dlp metadata of many videos, 10 per call; a failing video doesn't lose the others. */
+/** yt-dlp metadata of many videos, 10 per call; a failing video doesn't lose the others and is asked once more
+ *  (YouTube refuses one now and then). */
 async function metaOf(urls: string[], progress?: (done: number) => void) {
   const lines: string[] = [];
+  const read = (some: string[]) => streamTool("yt-dlp.exe", ["--skip-download", "--no-warnings", "--ignore-errors", "-f", META_FORMAT, "--print", META_PRINT, ...some], (l) => lines.push(l)).catch(() => {});
   for (let i = 0; i < urls.length; i += 10) {
-    await streamTool("yt-dlp.exe", ["--skip-download", "--no-warnings", "--ignore-errors", "--print", META_PRINT, ...urls.slice(i, i + 10)], (l) => lines.push(l)).catch(() => {});
+    const some = urls.slice(i, i + 10);
+    await read(some);
+    const got = parseMeta(lines);
+    const missing = some.filter((u) => !got.has(videoId(u)));
+    if (missing.length) await read(missing);
     progress?.(Math.min(i + 10, urls.length));
   }
   return parseMeta(lines);
@@ -55,7 +63,7 @@ async function findOfficial(s: Song): Promise<Source | undefined> {
   const meta = await metaOf(ids.map((id) => `https://music.youtube.com/watch?v=${id}`));
   for (const id of ids) {
     const m = meta.get(id);
-    if (m && !distrust(s, m)) return { url: `https://music.youtube.com/watch?v=${id}`, title: m.title, channel: m.artist || m.channel, status: "fixed" };
+    if (m && !distrust(s, m)) return { url: `https://music.youtube.com/watch?v=${id}`, title: m.title, channel: m.artist || m.channel, status: "fixed", audio: m.audio };
   }
 }
 
@@ -79,7 +87,7 @@ async function check(id: number, data: string, list: string) {
     const url = pick.get(s.url);
     const m = url ? meta.get(videoId(url)) : undefined;
     const why = !url ? "spotDL found nothing" : !m ? "video unavailable" : distrust(s, m);
-    s.src = url && m && !why ? { url, title: m.title, channel: m.artist || m.channel, status: "ok" } : { url: url ?? "", title: m?.title ?? "", channel: m?.channel ?? "", status: "none", why: why ?? "" };
+    s.src = url && m && !why ? { url, title: m.title, channel: m.artist || m.channel, status: "ok", audio: m.audio } : { url: url ?? "", title: m?.title ?? "", channel: m?.channel ?? "", status: "none", why: why ?? "", audio: m?.audio };
   }
   save(); draw();
   // 3. replace bad picks with the official track
@@ -152,7 +160,7 @@ export function renderSpotify(view: HTMLElement) {
   if (!(state.format in FORMATS)) state.format = "opus"; // "flac" from an earlier build
   fmt.value = state.format;
   $("#s-note").textContent = "Opus and M4A keep YouTube Music's own audio (about 130-160 kbps, the best YouTube has). Every source is checked: fan uploads, covers and edits are replaced or skipped.";
-  fmt.onchange = () => { state.format = fmt.value as Format; save(); };
+  fmt.onchange = () => { state.format = fmt.value as Format; save(); draw(); };
 
   const usable = (s: Song) => s.src?.status === "ok" || s.src?.status === "fixed" || (!!s.use && !!s.src?.url);
   draw = () => {
@@ -162,12 +170,19 @@ export function renderSpotify(view: HTMLElement) {
     add.disabled = !state.checked || !count;
     const total = state.songs.reduce((a, s) => a + (s.duration || 0), 0);
     const skipped = state.songs.filter((s) => s.src?.status === "none" && !s.use).length;
-    list.replaceChildren(h(`<div class="s-head"><b>${state.songs.length} song${state.songs.length === 1 ? "" : "s"}</b><span class="sub">${Math.round(total / 60)} min${state.checked && skipped ? ` · ${skipped} without a reliable source` : ""}</span></div>`),
+    const rates = state.songs.filter(usable).map((s) => kbps(s, state.format) ?? 0).filter(Boolean);
+    const [lo, hi] = [Math.min(...rates), Math.max(...rates)];
+    const quality = rates.length ? ` · ${state.format.toUpperCase()} ${lo === hi ? lo : `${lo}-${hi}`} kbps` : "";
+    list.replaceChildren(h(`<div class="s-head"><b>${state.songs.length} song${state.songs.length === 1 ? "" : "s"}</b><span class="sub">${Math.round(total / 60)} min${quality}${state.checked && skipped ? ` · ${skipped} without a reliable source` : ""}</span></div>`),
       ...state.songs.slice(0, 300).map((s, i) => {
         const r = h(`<div class="s-row"><span class="mono sub">${i + 1}</span><span class="s-t"><b></b><span class="sub"></span></span>
-          <span class="s-src"></span><span class="mono sub">${mmss(s.duration || 0)}</span></div>`);
+          <span class="mono sub s-q"></span><span class="s-src"></span><span class="mono sub">${mmss(s.duration || 0)}</span></div>`);
         r.querySelector("b")!.textContent = s.name;
         r.querySelector(".s-t .sub")!.textContent = [s.artists?.join(", ") || s.artist, s.album_name, s.year].filter(Boolean).join(" · ");
+        const rate = kbps(s, state.format);
+        const q = r.querySelector<HTMLElement>(".s-q")!;
+        if (s.src?.url) q.textContent = `${state.format.toUpperCase()}${rate ? ` ${rate} kbps` : ""}`;
+        if (state.format === "mp3" && s.src?.audio?.webm) q.title = `Re-encoded from YouTube Music's ${s.src.audio.webm} kbps Opus: a bigger file, not better sound.`;
         const src = r.querySelector<HTMLElement>(".s-src")!;
         if (!s.src) src.append(h(`<span class="chip off"><span class="dot"></span>${state.checked ? "Not checked" : "Checking"}</span>`));
         else {
@@ -209,7 +224,9 @@ export function renderSpotify(view: HTMLElement) {
 
   url.value = state.url;
   draw();
-  if (!resumed && state.url && state.songs.length && !state.checked) probe(state.url);
+  // lists checked before Hermes showed bitrates are read again once
+  const noRates = state.songs.some((s) => s.src?.status !== "none" && s.src && !s.src.audio);
+  if (!resumed && state.url && state.songs.length && (!state.checked || noRates)) probe(state.url);
   resumed = true;
   mountQueue(page, "spotify");
   view.append(page);
