@@ -46,7 +46,7 @@ Aggiornato a ogni tranche. Le prove a mano sono in [TEST-TODO.md](TEST-TODO.md),
 | T37 | Conversioni **senza NVIDIA**: Hermes prova cosa sa fare il PC (NVIDIA, AMD, Intel o processore) e usa il migliore, scelta modificabile in Settings; Video Converter: **volume uniforme** (-14 LUFS, il livello di YouTube); Video Downloader: **taglia gli sponsor** (SponsorBlock); **notifica di Windows** quando la coda finisce e sei in un'altra app | v0.21.0 |
 | T38 | Twitch: **momenti migliori** trovati dalla chat (dove accelera di colpo) con Watch / Use / Clip, e **chat come video** trasparente per Premiere o con sfondo scuro | v0.21.0 |
 | T39 | Nuovo tool **Silence Cutter**: toglie le pause da una registrazione, come timeline di Premiere (tagli modificabili) o come file nuovo; anteprima di quanto taglia | v0.21.0 |
-| T40 | Spotify: ogni brano mostra **formato e bitrate reale** (e la lista l'intervallo), secondo il formato scelto; un brano che YouTube rifiuta viene riprovato e, se manca ancora, il lavoro risulta fallito (prima diceva "Done") | v0.21.1 |
+| T40 | Spotify: ogni brano mostra **formato e bitrate reale** (e la lista l'intervallo), secondo il formato scelto; un brano che YouTube rifiuta viene riprovato e, se manca ancora, il lavoro risulta fallito (prima diceva "Done") | v0.21.2 |
 
 Provato e scartato: FLAC da SpotiFLAC (server non funzionanti), Mornye (app per telefono, estensioni di terzi).
 FLAC abbandonato per scelta (ottobre 2026).

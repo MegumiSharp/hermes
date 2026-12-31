@@ -115,7 +115,7 @@ mod tests {
     async fn pages() {
         for (api, want) in [
             ("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest", "yt-dlp.exe"),
-            ("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest", "win64-gpl"),
+            ("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest", "win64-gpl"),
             ("https://api.github.com/repos/tectonic-typesetting/tectonic/releases/latest", "x86_64-pc-windows-msvc.zip"),
             ("https://api.github.com/repos/xinntao/Real-ESRGAN/releases/tags/v0.2.5.0", "realesrgan-ncnn-vulkan-20220424-windows.zip"),
         ] {

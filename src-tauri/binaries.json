@@ -29,7 +29,7 @@
   {
     "id": "ffmpeg",
     "name": "FFmpeg",
-    "api": "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest",
+    "api": "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest",
     "asset": "ffmpeg-n*-latest-win64-gpl-*.zip",
     "files": ["ffmpeg.exe", "ffprobe.exe"],
     "verify": ["-version"],
